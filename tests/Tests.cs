@@ -47,6 +47,18 @@ namespace Echoa
         public void UnhideApp(string exe) { }
         public void SettingsChanged() { }
         public void SetAccent(Color c) { }
+        // like App.SetTheme
+        public MainWindow Main;
+        public EchoaPanel Panel;
+        public void SetTheme(ThemeMode m)
+        {
+            var before = Theme.P;
+            var accentBefore = Theme.AccentText;
+            Theme.SetMode(m);
+            S.Theme = Theme.ModeName(m);
+            Panel?.ApplyTheme();
+            Main?.ApplyTheme(before, accentBefore);
+        }
     }
 
     static partial class Tests
@@ -59,7 +71,7 @@ namespace Echoa
         {
             "; Echoa settings. Echoa rewrites this file; edit it while Echoa is closed.",
             "volumememory=1", "appmemory=0", "scrolltray=1", "scrollstep=5", "blocksteal=1", "rules=1", "limits=1", "rampup=0",
-            "nowplaying=1", "accent=#123456", "simpleflyout=1", "micfooter=0", "window=-8,10,-1200,-700",
+            "nowplaying=1", "accent=#123456", "theme=oled", "simpleflyout=1", "micfooter=0", "window=-8,10,-1200,-700",
             "dev.{id}=hide=1|nosteal=0|vol=0.37|cap=0.8|auto=1|fallback={other}|name=Desk|label=Speakers",
             "app.spotify.exe=0.42", "hideapp.game.exe=Game",
         };
@@ -77,6 +89,8 @@ namespace Echoa
             }
             Application.EnableVisualStyles();
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            // pictures of every page and the flyout in every theme: EchoaTests.exe render <dir>
+            if (args.Length == 2 && args[0] == "render") { RenderThemes(args[1]); return 0; }
 
             T("#2 wheel: small touchpad steps add up to one notch", WheelLogic);
             T("#10 locked file is never replaced", SettingsLocked);
@@ -100,6 +114,7 @@ namespace Echoa
 
             RunBatch2();
             RunBatch3();
+            RunThemes();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed;
         }

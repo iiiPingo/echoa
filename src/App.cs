@@ -93,6 +93,7 @@ namespace Echoa
             ui = SynchronizationContext.Current;
             S = Settings.Load();
             if (S.FirstRun) Settings.StartWithWindows = true;
+            Theme.SetMode(Theme.ParseMode(S.Theme));
             if (Theme.TryHex(S.Accent, out var accent)) Theme.SetAccent(accent);
             try { AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { AppIcon = SystemIcons.Application; }
 
@@ -401,6 +402,17 @@ namespace Echoa
             SaveSoon();
             UpdateTray(true);
             panel.Invalidate();
+        }
+
+        public void SetTheme(ThemeMode m)
+        {
+            var before = Theme.P;
+            var accentBefore = Theme.AccentText;
+            Theme.SetMode(m);
+            S.Theme = Theme.ModeName(m);
+            SaveSoon();
+            panel.ApplyTheme();
+            main?.ApplyTheme(before, accentBefore);
         }
 
         // ------------------------------------------------------------ tray

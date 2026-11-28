@@ -7,18 +7,94 @@ namespace Echoa
 {
     static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(32, 32, 32);
-        public static readonly Color Card = Color.FromArgb(45, 45, 45);
-        public static readonly Color CardSoft = Color.FromArgb(39, 39, 39);
-        public static readonly Color CardHover = Color.FromArgb(58, 58, 58);
-        public static readonly Color Field = Color.FromArgb(52, 52, 52);
-        public static readonly Color Border = Color.FromArgb(62, 62, 62);
-        public static readonly Color Text = Color.FromArgb(242, 242, 242);
-        public static readonly Color Sub = Color.FromArgb(170, 170, 170);
-        public static readonly Color Dim = Color.FromArgb(120, 120, 120);
-        public static readonly Color Track = Color.FromArgb(88, 88, 88);
-        public static readonly Color ThumbOuter = Color.FromArgb(69, 69, 69);
-        public static readonly Color ThumbEdge = Color.FromArgb(86, 86, 86);
+        // ---------------------------------------------------------------- palettes: Dark (default), OLED, Light (theme= in settings.ini, like Minibar)
+        public static Palette P { get; private set; } = Palette.Dark;
+        public static ThemeMode Mode => P.Mode;
+        public static bool IsLight => P.Mode == ThemeMode.Light;
+
+        public static Color Bg => P.Bg;               // window and flyout canvas
+        public static Color Nav => P.Nav;             // main window's left nav
+        public static Color Card => P.Card;           // default device group, selected rows, buttons
+        public static Color CardSoft => P.CardSoft;   // other groups, hover rows, disabled
+        public static Color CardHi => P.CardHi;       // button hover
+        public static Color CardHover => P.CardHover; // small icon-button hover, pressed button
+        public static Color RowIdle => P.RowIdle;     // a mic row that isn't the default
+        public static Color NavHover => P.NavHover;
+        public static Color Field => P.Field;         // text box and drop-down
+        public static Color Chip => P.Chip;           // small pills inside cards ("2 apps", Test, Forget)
+        public static Color Border => P.Border;
+        public static Color Hairline => P.Hairline;   // 1px edge round buttons and fields (OLED, Light); empty = none (Dark)
+        public static Color Text => P.Text;
+        public static Color Sub => P.Sub;
+        public static Color Dim => P.Dim;
+        public static Color Track => P.Track;         // slider track
+        public static Color ThumbOuter => P.ThumbOuter;
+        public static Color ThumbEdge => P.ThumbEdge;
+        public static Color Red => P.Red;
+        public static Color Shadow => P.Shadow;       // mic picker drop shadow
+        public static Color MenuBack => P.MenuBack;
+        public static Color MenuHi => P.MenuHi;
+        public static Color MenuSep => P.MenuSep;
+        // drawn on an accent fill: always dark, every accent is bright
+        public static readonly Color Ink = Color.FromArgb(20, 20, 20);
+        public static readonly Color KnobOn = Color.FromArgb(24, 24, 24);   // a switched-on toggle's knob
+        // accent used as text or a thin glyph: darker on Light so it stays readable on white
+        public static Color AccentText => IsLight ? Mix(Accent, Color.Black, 0.45f) : Accent;
+
+        public static ThemeMode ParseMode(string s)
+        {
+            switch ((s ?? "").Trim().ToLowerInvariant())
+            {
+                case "oled": return ThemeMode.Oled;
+                case "light": return ThemeMode.Light;
+                default: return ThemeMode.Dark;
+            }
+        }
+
+        public static string ModeName(ThemeMode m) => m == ThemeMode.Oled ? "oled" : m == ThemeMode.Light ? "light" : "dark";
+
+        public static void SetMode(ThemeMode m) => P = Palette.For(m);
+
+        // a control's colour under the old palette -> the same role under the current one (for live switching)
+        public static Color Remap(Color c, Palette from, Color accentTextBefore)
+        {
+            if (c.IsEmpty || c.A < 255) return c;
+            int v = c.ToArgb();
+            if (v == from.Bg.ToArgb()) return Bg;
+            if (v == from.Nav.ToArgb()) return Nav;
+            if (v == from.Text.ToArgb()) return Text;
+            if (v == from.Sub.ToArgb()) return Sub;
+            if (v == from.Dim.ToArgb()) return Dim;
+            if (v == from.Field.ToArgb()) return Field;
+            if (v == from.Red.ToArgb()) return Red;
+            if (v == accentTextBefore.ToArgb()) return AccentText;
+            return c;
+        }
+
+        // Windows 11 title bar: dark or light caption buttons, caption and border colours (same as Minibar)
+        public static void ApplyTitleBar(IntPtr h)
+        {
+            if (h == IntPtr.Zero) return;
+            try
+            {
+                int dark = IsLight ? 0 : 1;
+                Native.DwmSetWindowAttribute(h, 20, ref dark, 4);     // DWMWA_USE_IMMERSIVE_DARK_MODE
+                int cap, border;
+                switch (Mode)
+                {
+                    case ThemeMode.Oled: cap = 0x000000; border = ColorRef(Hairline); break;   // black caption, #1F1F24 outline
+                    case ThemeMode.Light: cap = 0x00F3F3F3; border = 0x00E0E0E0; break;
+                    default: cap = ColorRef(Nav); border = unchecked((int)0xFFFFFFFF); break;   // Dark: as before, system border
+                }
+                Native.DwmSetWindowAttribute(h, 35, ref cap, 4);      // DWMWA_CAPTION_COLOR
+                Native.DwmSetWindowAttribute(h, 34, ref border, 4);   // DWMWA_BORDER_COLOR
+                int text = IsLight ? 0x001B1B1B : unchecked((int)0xFFFFFFFF);   // DWMWA_TEXT_COLOR: dark on Light, default otherwise
+                Native.DwmSetWindowAttribute(h, 36, ref text, 4);
+            }
+            catch { }
+        }
+
+        public static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
 
         // accent colour: cocoa by default, changeable in Settings (the exe icon stays cocoa)
         public static readonly Color DefaultAccent = Color.FromArgb(217, 154, 98);   // #D99A62
@@ -86,8 +162,6 @@ namespace Echoa
         public static Font UiSemi(float size) => UiSemiFamily != null ? new Font(UiSemiFamily, size) : new Font(UiFamily, size, FontStyle.Bold);
         static readonly string UiDisplaySemi = FontExists("Segoe UI Variable Display Semibold") ? "Segoe UI Variable Display Semibold" : null;
         public static Font UiTitle(float size) => UiDisplaySemi != null ? new Font(UiDisplaySemi, size) : UiSemi(size);
-        public static readonly Color Nav = Color.FromArgb(27, 27, 27);
-        public static readonly Color Red = Color.FromArgb(240, 96, 96);
 
         // Segoe Fluent Icons / MDL2 glyphs
         public const string GSpeakers = "", GHeadphones = "", GHeadset = "", GBluetooth = "", GMonitor = "",
@@ -199,6 +273,52 @@ namespace Echoa
         }
     }
 
+    enum ThemeMode { Dark, Oled, Light }
+
+    // every colour the UI draws with, per theme. Dark is the original look, value for value.
+    sealed class Palette
+    {
+        public ThemeMode Mode;
+        public Color Bg, Nav, Card, CardSoft, CardHi, CardHover, RowIdle, NavHover, Field, Chip, Border, Hairline,
+            Text, Sub, Dim, Track, ThumbOuter, ThumbEdge, Red, Shadow, MenuBack, MenuHi, MenuSep;
+
+        static Color G(int v) => Color.FromArgb(v, v, v);
+        static Color H(int rgb) => Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+
+        public static readonly Palette Dark = new Palette
+        {
+            Mode = ThemeMode.Dark,
+            Bg = G(32), Nav = G(27), Card = G(45), CardSoft = G(39), CardHi = G(52), CardHover = G(58), RowIdle = G(36), NavHover = G(36),
+            Field = G(52), Chip = G(52), Border = G(62), Hairline = Color.Empty,
+            Text = G(242), Sub = G(170), Dim = G(120), Track = G(88), ThumbOuter = G(69), ThumbEdge = G(86), Red = Color.FromArgb(240, 96, 96),
+            Shadow = Color.FromArgb(70, 0, 0, 0), MenuBack = G(40), MenuHi = G(60), MenuSep = G(64),
+        };
+
+        // Minibar's OLED (Discord Onyx style): pure black canvas, near-black raised surfaces, #1F1F24 hairlines
+        public static readonly Palette Oled = new Palette
+        {
+            Mode = ThemeMode.Oled,
+            Bg = H(0x000000), Nav = H(0x000000), Card = H(0x131316), CardSoft = H(0x0D0D10), CardHi = H(0x1A1A1E), CardHover = H(0x202026),
+            RowIdle = H(0x08080A), NavHover = H(0x0D0D10),
+            Field = H(0x131316), Chip = H(0x1A1A1E), Border = H(0x1F1F24), Hairline = H(0x1F1F24),
+            Text = G(242), Sub = G(170), Dim = G(120), Track = H(0x2A2A30), ThumbOuter = H(0x202026), ThumbEdge = H(0x34343C), Red = Color.FromArgb(240, 96, 96),
+            Shadow = Color.FromArgb(0, 0, 0, 0), MenuBack = H(0x0D0D10), MenuHi = H(0x1C1C21), MenuSep = H(0x1F1F24),
+        };
+
+        // Minibar's Light (Windows 11 Fluent light): #F3F3F3 canvas, white raised surfaces, #E0E0E0 hairlines
+        public static readonly Palette Light = new Palette
+        {
+            Mode = ThemeMode.Light,
+            Bg = H(0xF3F3F3), Nav = H(0xF3F3F3), Card = H(0xFFFFFF), CardSoft = H(0xFAFAFA), CardHi = H(0xF5F5F5), CardHover = H(0xEBEBEB),
+            RowIdle = H(0xF8F8F8), NavHover = H(0xEAEAEA),
+            Field = H(0xFFFFFF), Chip = H(0xEFEFEF), Border = H(0xE0E0E0), Hairline = H(0xE0E0E0),
+            Text = H(0x1B1B1B), Sub = H(0x5C5C5C), Dim = H(0x767676), Track = H(0xC8C8C8), ThumbOuter = H(0xFFFFFF), ThumbEdge = H(0xCCCCCC), Red = H(0xC42B1C),
+            Shadow = Color.FromArgb(18, 0, 0, 0), MenuBack = H(0xFFFFFF), MenuHi = H(0xF0F0F0), MenuSep = H(0xE0E0E0),
+        };
+
+        public static Palette For(ThemeMode m) => m == ThemeMode.Oled ? Oled : m == ThemeMode.Light ? Light : Dark;
+    }
+
     // Juice-style ring: dim track, accent arc for the level from 12 o'clock; muted = grey ring with a slash
     static class TrayArt
     {
@@ -254,7 +374,8 @@ namespace Echoa
     // ---------------------------------------------------------------- dark menu
     class DarkColors : ProfessionalColorTable
     {
-        static readonly Color Back = Color.FromArgb(40, 40, 40), Hi = Color.FromArgb(60, 60, 60);
+        static Color Back => Theme.MenuBack;
+        static Color Hi => Theme.MenuHi;
         public override Color ToolStripDropDownBackground => Back;
         public override Color ImageMarginGradientBegin => Back;
         public override Color ImageMarginGradientMiddle => Back;
@@ -266,7 +387,7 @@ namespace Echoa
         public override Color MenuItemSelectedGradientEnd => Hi;
         public override Color MenuItemPressedGradientBegin => Hi;
         public override Color MenuItemPressedGradientEnd => Hi;
-        public override Color SeparatorDark => Color.FromArgb(64, 64, 64);
+        public override Color SeparatorDark => Theme.MenuSep;
         public override Color SeparatorLight => Back;
         public override Color CheckBackground => Back;
         public override Color CheckSelectedBackground => Hi;
@@ -296,7 +417,7 @@ namespace Echoa
             try
             {
                 int round = 2; Native.DwmSetWindowAttribute(h, 33, ref round, 4);        // rounded corners
-                int border = Theme.Border.R | (Theme.Border.G << 8) | (Theme.Border.B << 16);
+                int border = Theme.ColorRef(Theme.Border);
                 Native.DwmSetWindowAttribute(h, 34, ref border, 4);                      // thin border in our grey
             }
             catch { }
@@ -323,7 +444,7 @@ namespace Echoa
             var old = g.SmoothingMode;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (var path = new System.Drawing.Drawing2D.GraphicsPath())
-            using (var b = new SolidBrush(Color.FromArgb(60, 60, 60)))
+            using (var b = new SolidBrush(Theme.MenuHi))
             {
                 int d = 8;
                 path.AddArc(r.X, r.Y, d, d, 180, 90); path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
@@ -346,7 +467,7 @@ namespace Echoa
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
             using (var f = new Font(Theme.IconFont, 9f))
-                TextRenderer.DrawText(e.Graphics, Theme.GCheck, f, e.ImageRectangle, Theme.Accent,
+                TextRenderer.DrawText(e.Graphics, Theme.GCheck, f, e.ImageRectangle, Theme.AccentText,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }

@@ -154,14 +154,28 @@ namespace Echoa
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            ApplyFrame();
+        }
+
+        void ApplyFrame()
+        {
+            if (!IsHandleCreated) return;
             try
             {
                 int round = 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);   // rounded corners (Win11)
-                int dark = 1; Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);     // dark mode
-                int border = Theme.Border.R | (Theme.Border.G << 8) | (Theme.Border.B << 16);
+                int dark = Theme.IsLight ? 0 : 1; Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);   // dark mode (light on Light)
+                int border = Theme.ColorRef(Theme.Border);
                 Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);                 // border colour
             }
             catch { }
+        }
+
+        // the theme changed in Settings
+        public void ApplyTheme()
+        {
+            BackColor = Theme.Bg;
+            ApplyFrame();
+            Invalidate();
         }
 
         // ------------------------------------------------------------ layout
@@ -438,9 +452,10 @@ namespace Echoa
 
             foreach (var gr in groups)
             {
-                if (gr.Clip.IsEmpty) { Theme.Fill(g, gr.R, gr.Default ? Theme.Card : Theme.CardSoft, S(8)); continue; }
+                if (gr.Clip.IsEmpty) { Theme.Fill(g, gr.R, gr.Default ? Theme.Card : Theme.CardSoft, S(8)); Ux.Edge(g, gr.R, S(8), s); continue; }
                 var st = g.Save(); g.IntersectClip(gr.Clip);
                 Theme.Fill(g, gr.R, gr.Default ? Theme.Card : Theme.CardSoft, S(8));
+                Ux.Edge(g, gr.R, S(8), s);
                 g.Restore(st);
             }
 
@@ -506,10 +521,10 @@ namespace Echoa
             // muted = lit up in the accent colour
             if (muted) Theme.Fill(g, b, h ? Color.FromArgb(70, Theme.Accent) : Theme.AccentSoft, S(6));
             else if (h) Theme.Fill(g, b, Theme.CardHover, S(6));
-            Color gc = mic == null ? Theme.Dim : muted ? Theme.Accent : h ? Theme.Text : Theme.Sub;
+            Color gc = mic == null ? Theme.Dim : muted ? Theme.AccentText : h ? Theme.Text : Theme.Sub;
             TextRenderer.DrawText(g, Theme.GMic, fIconSmall, b, gc, C);
             if (muted)
-                using (var p = new Pen(Theme.Accent, Math.Max(1.6f, s * 1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                using (var p = new Pen(Theme.AccentText, Math.Max(1.6f, s * 1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     g.DrawLine(p, b.X + S(9), b.Bottom - S(9), b.Right - S(9), b.Y + S(9));
 
             var info = MicInfo;
@@ -527,7 +542,7 @@ namespace Echoa
                     Theme.Fill(g, t, Theme.Track, th / 2);
                     float w = t.Width * Math.Max(0, Math.Min(1, micShown));
                     if (w >= 1) Theme.Fill(g, new RectangleF(t.X, t.Y, Math.Max(th, w), th), muted ? Theme.Dim : Theme.Accent, th / 2);
-                    if (muted) TextRenderer.DrawText(g, "muted", fSmall, Rectangle.FromLTRB(inner.X, inner.Y, inner.Right, (int)t.Y - S(1)), Theme.Accent, C);
+                    if (muted) TextRenderer.DrawText(g, "muted", fSmall, Rectangle.FromLTRB(inner.X, inner.Y, inner.Right, (int)t.Y - S(1)), Theme.AccentText, C);
                 }
             }
             else
@@ -537,8 +552,8 @@ namespace Echoa
 
             var tb = MicTestBtn;
             bool on = host.MicTesting, th2 = Hov("mictest#") && mic != null;
-            Theme.Fill(g, tb, on ? Theme.AccentSoft : th2 ? Theme.CardHover : Theme.Field, tb.Height / 2f);
-            TextRenderer.DrawText(g, on ? "Stop" : "Test", fSmall, tb, mic == null ? Theme.Dim : on ? Theme.Accent : th2 ? Theme.Text : Theme.Sub, C);
+            Theme.Fill(g, tb, on ? Theme.AccentSoft : th2 ? Theme.CardHover : Theme.Chip, tb.Height / 2f);
+            TextRenderer.DrawText(g, on ? "Stop" : "Test", fSmall, tb, mic == null ? Theme.Dim : on ? Theme.AccentText : th2 ? Theme.Text : Theme.Sub, C);
         }
 
         const string GChevUp = "\uE70E", GChevDown = "\uE70D", GSettingsGlyph = "\uE713";
@@ -562,7 +577,7 @@ namespace Echoa
         void DrawPicker(Graphics g)
         {
             var r = PickRect;
-            Theme.Fill(g, Rectangle.Inflate(r, S(3), S(3)), Color.FromArgb(70, 0, 0, 0), S(11));   // soft shadow
+            Theme.Fill(g, Rectangle.Inflate(r, S(3), S(3)), Theme.Shadow, S(11));   // soft shadow
             Theme.Fill(g, r, Theme.Card, S(9));
             Theme.Stroke(g, r, Theme.Border, S(9), Math.Max(1, s));
             var list = host.Snap.Inputs;
@@ -577,9 +592,9 @@ namespace Echoa
                 var dc = new PointF(row.X + S(14), row.Y + row.Height / 2f);
                 if (def) Theme.Disc(g, dc, S(4), Theme.Accent);
                 else using (var p = new Pen(h ? Theme.Sub : Theme.Dim, Math.Max(1, s))) g.DrawEllipse(p, dc.X - S(4), dc.Y - S(4), S(8), S(8));
-                TextRenderer.DrawText(g, Theme.GMic, fIconSmall, new Rectangle(row.X + S(26), row.Y, S(24), row.Height), def ? Theme.Accent : Theme.Sub, C);
+                TextRenderer.DrawText(g, Theme.GMic, fIconSmall, new Rectangle(row.X + S(26), row.Y, S(24), row.Height), def ? Theme.AccentText : Theme.Sub, C);
                 TextRenderer.DrawText(g, d.Name, def ? fName : fBody, Rectangle.FromLTRB(row.X + S(56), row.Y, row.Right - (d.Muted ? S(62) : S(12)), row.Bottom), def || h ? Theme.Text : Theme.Sub, L);
-                if (d.Muted) TextRenderer.DrawText(g, "muted", fSmall, Rectangle.FromLTRB(row.Right - S(56), row.Y, row.Right - S(10), row.Bottom), Theme.Accent, R);
+                if (d.Muted) TextRenderer.DrawText(g, "muted", fSmall, Rectangle.FromLTRB(row.Right - S(56), row.Y, row.Right - S(10), row.Bottom), Theme.AccentText, R);
             }
             int dy = PickSettings.Y - S(5);
             using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, r.X + S(12), dy, r.Right - S(12), dy);
@@ -621,7 +636,7 @@ namespace Echoa
             {
                 var bc = new PointF(r.Icon.Right - S(2), r.Icon.Bottom - S(3));
                 Theme.Disc(g, bc, S(6), r.Default ? Theme.Card : rowHov ? Theme.CardSoft : Theme.Bg);
-                TextRenderer.DrawText(g, Theme.GBluetooth, fIconTiny, new Rectangle((int)bc.X - S(6), (int)bc.Y - S(6), S(12), S(12)), Theme.Accent, C);
+                TextRenderer.DrawText(g, Theme.GBluetooth, fIconTiny, new Rectangle((int)bc.X - S(6), (int)bc.Y - S(6), S(12), S(12)), Theme.AccentText, C);
             }
 
             // name + sub
@@ -639,8 +654,8 @@ namespace Echoa
             if (!r.Chip.IsEmpty)
             {
                 bool ch = Hov(r.Key + "#chip");
-                Theme.Fill(g, r.Chip, r.Open ? Theme.AccentSoft : ch ? Theme.CardHover : Theme.Field, r.Chip.Height / 2f);
-                TextRenderer.DrawText(g, ChipText(r.AppCount), fSmall, r.Chip, r.Open ? Theme.Accent : ch ? Theme.Text : Theme.Sub, C);
+                Theme.Fill(g, r.Chip, r.Open ? Theme.AccentSoft : ch ? Theme.CardHover : Theme.Chip, r.Chip.Height / 2f);
+                TextRenderer.DrawText(g, ChipText(r.AppCount), fSmall, r.Chip, r.Open ? Theme.AccentText : ch ? Theme.Text : Theme.Sub, C);
             }
 
             // mute + slider + number
@@ -684,6 +699,7 @@ namespace Echoa
             var np = host.Media;
             var nr = NpRect;
             Theme.Fill(g, nr, Theme.CardSoft, S(8));
+            Ux.Edge(g, nr, S(8), s);
             if (np == null) return;
             var gr = new Rectangle(nr.X + S(8), nr.Y + (nr.Height - ArtPx) / 2, ArtPx, ArtPx);
             if (np.Art != null)
@@ -697,7 +713,7 @@ namespace Echoa
             else
             {
                 Theme.Fill(g, gr, Theme.AccentSoft, S(6));
-                TextRenderer.DrawText(g, Theme.GMusic, fIconSmall, gr, Theme.Accent, C);
+                TextRenderer.DrawText(g, Theme.GMusic, fIconSmall, gr, Theme.AccentText, C);
             }
             int tx = gr.Right + S(10), tr = NpButton(nr, 0).X - S(6);
             TextRenderer.DrawText(g, np.Title.Length > 0 ? np.Title : np.Artist, fName, new Rectangle(tx, nr.Y + S(7), tr - tx, S(22)), Theme.Text, L);

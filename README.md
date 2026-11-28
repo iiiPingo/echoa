@@ -17,8 +17,11 @@ EarTrumpet couldn't change the Windows default output, its device list was huge,
 - **Now playing** strip with cover art and previous / play-pause / next.
 - **Main window** with Inputs (default mic + mute), Devices (rename, rules, volume limits, test sound), Apps and Settings.
 - **Minimal mode arrow**: a small arrow on the main output folds the other outputs away (or back) with a smooth animation.
-- Accent colour picker, scroll on the tray icon to change volume.
+- Dark, OLED (pure black) and Light themes, accent colour picker, scroll on the tray icon to change volume.
 - No hotkeys, almost no background work while the flyout is closed (one small audio service check every 5 seconds), and errors go to `crash.log`.
+
+## New in 1.8.0
+- Theme picker in Settings: Dark (as before), OLED (pure black) and Light, like Minibar. It changes the window, the flyout and the menus right away.
 
 ## New in 1.7.2
 - Alt+F4 on the flyout no longer breaks the tray icon, Exit or Minibar's Stop.

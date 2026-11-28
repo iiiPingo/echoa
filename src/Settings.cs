@@ -38,6 +38,7 @@ namespace Echoa
         public bool RampOn = false;      // gentle ramp-up when switching to headphones
         public bool NowPlaying = true;   // "Now playing" strip in the flyout
         public string Accent = "";       // accent colour (#RRGGBB); empty = Echoa cocoa
+        public string Theme = "dark";    // theme=dark | oled | light (like Minibar)
         public bool SimpleFlyout;        // flyout shows only the main output and its apps
         public bool MicFooter = true;    // mic mute + level test in the flyout footer
         public int WinX, WinY, WinW, WinH;   // main window bounds (W/H negative = maximized; 0 = default)
@@ -142,6 +143,7 @@ namespace Echoa
                             case "rampup": s.RampOn = v == "1"; break;
                             case "nowplaying": s.NowPlaying = v != "0"; break;
                             case "accent": s.Accent = v; break;
+                            case "theme": s.Theme = Echoa.Theme.ModeName(Echoa.Theme.ParseMode(v)); break;
                             case "simpleflyout": s.SimpleFlyout = v == "1"; break;
                             case "micfooter": s.MicFooter = v != "0"; break;
                             case "window":
@@ -196,6 +198,7 @@ namespace Echoa
                 "rampup=" + B(RampOn),
                 "nowplaying=" + B(NowPlaying),
                 "accent=" + Accent,
+                "theme=" + Theme,
                 "simpleflyout=" + B(SimpleFlyout),
                 "micfooter=" + B(MicFooter),
                 "window=" + WinX + "," + WinY + "," + WinW + "," + WinH,
