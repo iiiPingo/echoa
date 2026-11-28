@@ -12,7 +12,28 @@ namespace Echoa
     {
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string idList);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
-        public static void Dark(Control c) => c.HandleCreated += (o, e) => { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { } };
+        static readonly List<WeakReference> themed = new List<WeakReference>();
+        // native scrollbars: dark on Dark/OLED, normal on Light (Ux.Retheme swaps them live)
+        public static void Dark(Control c)
+        {
+            themed.Add(new WeakReference(c));
+            c.HandleCreated += (o, e) => ApplyScrollTheme(c);
+        }
+        static void ApplyScrollTheme(Control c)
+        {
+            try { if (c.IsHandleCreated) SetWindowTheme(c.Handle, Theme.IsLight ? "Explorer" : "DarkMode_Explorer", null); } catch { }
+        }
+        public static void Retheme()
+        {
+            themed.RemoveAll(w => !(w.Target is Control));
+            foreach (var w in themed) if (w.Target is Control c) { ApplyScrollTheme(c); c.Invalidate(true); }
+        }
+        // a 1px edge on OLED and Light (Dark has none)
+        public static void Edge(Graphics g, RectangleF r, float rad, float s)
+        {
+            if (Theme.Hairline.IsEmpty) return;
+            Theme.Stroke(g, new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Theme.Hairline, rad, Math.Max(1, s));
+        }
         public static void Cue(TextBox b, string text) { try { if (b.IsHandleCreated) SendMessage(b.Handle, 0x1501, (IntPtr)1, text); } catch { } }
         public const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
         public const TextFormatFlags R = TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
@@ -93,7 +114,7 @@ namespace Echoa
             else Theme.Stroke(g, pill, Focused ? Theme.Text : Enabled ? Theme.Sub : Theme.Dim, pill.Height / 2, Math.Max(1, s));
             float d = on ? S(14) : S(12);
             float kx = on ? pill.Right - S(3) - d : pill.X + S(4);
-            using (var b = new SolidBrush(on ? Color.FromArgb(24, 24, 24) : Enabled ? Theme.Sub : Theme.Dim))
+            using (var b = new SolidBrush(on ? Theme.KnobOn : Enabled ? Theme.Sub : Theme.Dim))
                 g.FillEllipse(b, kx, pill.Y + (pill.Height - d) / 2, d, d);
             var tr = new Rectangle(S(52), (int)pill.Y - S(2), Width - S(52), S(24));
             TextRenderer.DrawText(g, Text, Font, tr, Enabled ? ForeColor : Theme.Dim, Ux.L);
@@ -133,10 +154,11 @@ namespace Echoa
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
             Color bg, fg;
             if (!Enabled) { bg = Theme.CardSoft; fg = Theme.Dim; }
-            else if (Primary) { bg = hover ? Theme.AccentHover : Theme.Accent; fg = Color.FromArgb(20, 20, 20); }
-            else { bg = down ? Theme.CardHover : hover ? Color.FromArgb(52, 52, 52) : Theme.Card; fg = Theme.Text; }
+            else if (Primary) { bg = hover ? Theme.AccentHover : Theme.Accent; fg = Theme.Ink; }
+            else { bg = down ? Theme.CardHover : hover ? Theme.CardHi : Theme.Card; fg = Theme.Text; }
             Theme.Fill(g, r, bg, S(6));
             if (Focused && !Primary && Enabled) Theme.Stroke(g, r, Theme.Sub, S(6), Math.Max(1, s));
+            else if (!Primary) Ux.Edge(g, new RectangleF(0, 0, Width, Height), S(6), s);
             TextRenderer.DrawText(g, Text, Font, r, fg, Ux.C);
         }
     }
@@ -220,6 +242,7 @@ namespace Echoa
             bool open = DroppedDown;
             Theme.Fill(g, r, !Enabled ? Theme.CardSoft : hover || open ? Theme.CardHover : Theme.Field, S(6));
             if (open || Focused) Theme.Stroke(g, r, open ? Theme.Accent : Theme.Sub, S(6), Math.Max(1, s));
+            else Ux.Edge(g, new RectangleF(0, 0, Width, Height), S(6), s);
             string text = SelectedItem?.ToString() ?? "";
             TextRenderer.DrawText(g, text, Font, new Rectangle(S(12), 0, Width - S(48), Height), Enabled ? Theme.Text : Theme.Dim, Ux.L);
             TextRenderer.DrawText(g, "\uE70D", fIcon, new Rectangle(Width - S(34), 0, S(24), Height), Enabled ? Theme.Sub : Theme.Dim, Ux.C);   // ChevronDown
@@ -348,6 +371,7 @@ namespace Echoa
             if (items.Count == 0)
             {
                 Theme.Fill(g, new Rectangle(0, 0, Width - S(6), RowH - S(4)), Theme.CardSoft, S(8));
+                Ux.Edge(g, new Rectangle(0, 0, Width - S(6), RowH - S(4)), S(8), s);
                 TextRenderer.DrawText(g, Empty, fSmall, new Rectangle(S(14), 0, Width - S(20), RowH - S(4)), Theme.Dim, Ux.L);
                 return;
             }
@@ -357,6 +381,7 @@ namespace Echoa
                 if (r.Bottom < 0 || r.Top > Height) continue;
                 var it = items[i];
                 Theme.Fill(g, r, i == hover ? Theme.Card : Theme.CardSoft, S(8));
+                Ux.Edge(g, r, S(8), s);
                 int x = r.X + S(14);
                 if (it.Icon != null) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(it.Icon, new Rectangle(x, r.Y + (r.Height - S(20)) / 2, S(20), S(20))); x += S(30); }
                 var ar = ActionRect(i);
@@ -376,7 +401,7 @@ namespace Echoa
                 if (it.Action != null)
                 {
                     bool h = i == hover && hoverAction;
-                    Theme.Fill(g, ar, h ? Theme.CardHover : Theme.Field, S(6));
+                    Theme.Fill(g, ar, h ? Theme.CardHover : Theme.Chip, S(6));
                     TextRenderer.DrawText(g, it.Action, fSmall, ar, h ? Theme.Text : Theme.Sub, Ux.C);
                 }
             }
@@ -406,6 +431,64 @@ namespace Echoa
         }
         protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); sc.Wheel(e.Delta, RowH); }
         protected override void OnResize(EventArgs e) { base.OnResize(e); sc?.Fit(); }
+    }
+
+    // Dark / OLED / Light picker (same as Minibar's)
+    class Segmented : EchoaControl
+    {
+        public readonly string[] Items;
+        int index, hover = -1;
+        public event Action<int> Picked;
+        public Segmented(float scale, params string[] items) : base(scale)
+        {
+            Items = items;
+            Font = Theme.Ui(10f);
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.Selectable, true);
+            Size = new Size(S(96) * items.Length + S(8), S(36));
+        }
+        public int Index { get => index; set { value = Math.Max(0, Math.Min(Items.Length - 1, value)); if (index != value) { index = value; Invalidate(); } } }
+        Rectangle Cell(int i)
+        {
+            int w = (Width - S(8)) / Items.Length;
+            return new Rectangle(S(4) + i * w, S(4), w, Height - S(8));
+        }
+        int Hit(Point p) { for (int i = 0; i < Items.Length; i++) if (Cell(i).Contains(p)) return i; return -1; }
+        public void Pick(int i) { if (i < 0 || i >= Items.Length) return; bool changed = i != index; Index = i; if (changed) Picked?.Invoke(i); }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int h = Hit(e.Location); if (h != hover) { hover = h; Invalidate(); } }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = -1; Invalidate(); }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); Focus(); if (e.Button == MouseButtons.Left) Pick(Hit(e.Location)); }
+        protected override bool IsInputKey(Keys k) => k == Keys.Left || k == Keys.Right || base.IsInputKey(k);
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Left) { Pick(index - 1); e.Handled = true; }
+            else if (e.KeyCode == Keys.Right) { Pick(index + 1); e.Handled = true; }
+        }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            var track = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+            Theme.Fill(g, track, Theme.CardSoft, S(8));
+            Theme.Stroke(g, track, Focused ? Theme.Sub : Theme.Border, S(8), Math.Max(1, s));
+            for (int i = 0; i < Items.Length; i++)
+            {
+                var c = Cell(i);
+                bool sel = i == index;
+                if (sel)
+                {
+                    Theme.Fill(g, c, Theme.Card, S(6));
+                    Ux.Edge(g, c, S(6), s);
+                    Theme.Fill(g, new RectangleF(c.X + c.Width / 2f - S(8), c.Bottom - S(4), S(16), S(2.5f)), Theme.Accent, S(1.25f));
+                }
+                else if (i == hover) Theme.Fill(g, c, Theme.CardHi, S(6));
+                TextRenderer.DrawText(g, Items[i], Font, c, sel || i == hover ? Theme.Text : Theme.Sub, Ux.C);
+            }
+        }
     }
 
     // accent colour picker: preset swatches + a custom colour

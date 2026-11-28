@@ -24,6 +24,7 @@ namespace Echoa
         void UnhideApp(string exe);
         void SettingsChanged();
         void SetAccent(Color c);
+        void SetTheme(ThemeMode m);
         Rectangle MainBounds { get; set; }   // remembered window position/size (empty = centred default)
     }
 
@@ -79,7 +80,8 @@ namespace Echoa
                 if (r.Bottom < 0 || r.Top > Height) continue;
                 bool def = d.Id == app.Snap.DefaultInputId;
                 bool hov = hover != null && hover.StartsWith(d.Id + "#");
-                Theme.Fill(g, r, def ? Theme.Card : hov ? Theme.CardSoft : Color.FromArgb(36, 36, 36), S(8));
+                Theme.Fill(g, r, def ? Theme.Card : hov ? Theme.CardSoft : Theme.RowIdle, S(8));
+                if (def) Ux.Edge(g, r, S(8), s);
                 var dc = new PointF(r.X + S(14), r.Y + S(19));
                 if (def) Theme.Disc(g, dc, S(4), Theme.Accent);
                 else using (var p = new Pen(hov ? Theme.Sub : Theme.Dim, Math.Max(1, s))) g.DrawEllipse(p, dc.X - S(4), dc.Y - S(4), S(8), S(8));
@@ -92,7 +94,7 @@ namespace Echoa
                 var mr = Mute(r);
                 bool mh = hover == d.Id + "#mute";
                 if (mh) Theme.Fill(g, mr, Theme.CardHover, S(5));
-                TextRenderer.DrawText(g, d.Muted ? Theme.GMute : Theme.GMic, fIconSmall, mr, d.Muted ? Theme.Accent : mh ? Theme.Text : Theme.Sub, Ux.C);
+                TextRenderer.DrawText(g, d.Muted ? Theme.GMute : Theme.GMic, fIconSmall, mr, d.Muted ? Theme.AccentText : mh ? Theme.Text : Theme.Sub, Ux.C);
                 var z = Zone(r);
                 var t = Track(z);
                 Theme.Fill(g, t, Theme.Track, t.Height / 2);
@@ -242,7 +244,7 @@ namespace Echoa
                 var r = RowRect(i);
                 var it = items[i];
                 bool sel = it.Id == Selected;
-                if (sel) Theme.Fill(g, r, Theme.Card, S(8));
+                if (sel) { Theme.Fill(g, r, Theme.Card, S(8)); Ux.Edge(g, r, S(8), s); }
                 else if (i == hover) Theme.Fill(g, r, Theme.CardSoft, S(8));
                 if (sel) Theme.Fill(g, new Rectangle(r.X, r.Y + S(14), S(3), r.Height - S(28)), Theme.Accent, S(1.5f));
                 Color c = it.Connected ? (sel ? Theme.Text : Theme.Sub) : Theme.Dim;
@@ -336,13 +338,7 @@ namespace Echoa
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try
-            {
-                int dark = 1; Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
-                int cap = Theme.Nav.R | (Theme.Nav.G << 8) | (Theme.Nav.B << 16);
-                Native.DwmSetWindowAttribute(Handle, 35, ref cap, 4);   // caption colour (Win11)
-            }
-            catch { }
+            Theme.ApplyTitleBar(Handle);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -565,6 +561,15 @@ namespace Echoa
             p.AutoScroll = true;   // scrolls when the window is made small
             Ux.Dark(p);
             int y = S(64), w = p.Width;
+            var themeLabel = Lbl(p, "Theme", 0, y, S(120), S(36), Theme.Text, fBody);
+            themeLabel.TextAlign = ContentAlignment.MiddleLeft;
+            themeLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            themePick = new Segmented(s, "Dark", "OLED", "Light") { Location = new Point(S(120), y), Anchor = AnchorStyles.Top | AnchorStyles.Left };
+            themePick.Index = (int)Theme.Mode;
+            themePick.Picked += i => app.SetTheme((ThemeMode)i);
+            p.Controls.Add(themePick);
+            themePick.BringToFront();
+            y += S(48);
             var accentLabel = Lbl(p, "Accent colour", 0, y, S(120), S(36), Theme.Text, fBody);
             accentLabel.TextAlign = ContentAlignment.MiddleLeft;
             accentLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;   // fixed width: it sits on top of the swatches, so it must not stretch over them
@@ -662,13 +667,20 @@ namespace Echoa
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Theme.Bg);
             using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 0, 0, NavW, ClientSize.Height);
+            // OLED / Light: the title bar is the same colour as the window, so a hairline marks where it ends (like Minibar)
+            if (!Theme.Hairline.IsEmpty)
+            {
+                g.SmoothingMode = SmoothingMode.None;   // a crisp 1px line, not two half-tone rows
+                using (var b = new SolidBrush(Theme.Hairline)) g.FillRectangle(b, 0, 0, ClientSize.Width, Math.Max(1, S(1)));
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+            }
             Theme.DrawLogo(g, new RectangleF(S(18), S(20), S(30), S(30)));
             TextRenderer.DrawText(g, "Echoa", Theme.UiTitle(13f), new Rectangle(S(56), S(18), S(110), S(34)), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             for (int i = 0; i < pages.Length; i++)
             {
                 var r = NavItem(i);
-                if (i == page) Theme.Fill(g, r, Theme.Card, S(6));
-                else if (i == hoverNav) Theme.Fill(g, r, Color.FromArgb(36, 36, 36), S(6));
+                if (i == page) { Theme.Fill(g, r, Theme.Card, S(6)); Ux.Edge(g, r, S(6), s); }
+                else if (i == hoverNav) Theme.Fill(g, r, Theme.NavHover, S(6));
                 if (i == page) Theme.Fill(g, new Rectangle(r.X, r.Y + S(9), S(3), r.Height - S(18)), Theme.Accent, S(1.5f));
                 TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(14), r.Y, r.Width - S(14), r.Height), i == page ? Theme.Text : Theme.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             }
@@ -694,6 +706,33 @@ namespace Echoa
         public void SyncSettings() { foreach (var t in settingToggles) t.Item1.On = t.Item2(); }
 
         static void RefreshAll(Control c) { c.Invalidate(); foreach (Control k in c.Controls) RefreshAll(k); }
+
+        // ------------------------------------------------------------ theme: Dark / OLED / Light, switched live
+        Segmented themePick;
+
+        // Theme.SetMode has already run; `from` is the palette the controls were coloured with
+        public void ApplyTheme(Palette from, Color accentBefore)
+        {
+            if (themePick != null) themePick.Index = (int)Theme.Mode;
+            if (from != Theme.P) Recolour(this, from, accentBefore);
+            if (IsHandleCreated) Theme.ApplyTitleBar(Handle);
+            Ux.Retheme();
+            RefreshAll(this);
+        }
+
+        // read every control's colours first, then set them: a child that inherits its parent's colour
+        // would otherwise read the parent's new colour and remap it a second time
+        static void Recolour(Control root, Palette from, Color accentBefore)
+        {
+            var all = new List<Tuple<Control, Color, Color>>();
+            void Walk(Control c) { all.Add(Tuple.Create(c, c.BackColor, c.ForeColor)); foreach (Control k in c.Controls) Walk(k); }
+            Walk(root);
+            foreach (var t in all)
+            {
+                t.Item1.BackColor = Theme.Remap(t.Item2, from, accentBefore);
+                t.Item1.ForeColor = Theme.Remap(t.Item3, from, accentBefore);
+            }
+        }
 
         // for the offscreen layout check
         public void ShowPageForTest(int i) => ShowPage(i);

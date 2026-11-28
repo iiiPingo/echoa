@@ -28,3 +28,10 @@ Volume mixer for the Windows tray (replaces EarTrumpet). C# WinForms, .NET Frame
 - If unsure a fix is safe, report it instead of changing it.
 - Keep README text in plain words; mention what's new each version.
 - Explain changes simply, in plain language.
+
+## Theme (Dark / OLED / Light, since 1.8.0, same as Minibar 2.1.1)
+- `theme=dark|oled|light` in settings.ini (default dark, unknown = dark), applied in `App` at start and live by `App.SetTheme` (flyout `EchoaPanel.ApplyTheme`, window `MainWindow.ApplyTheme`).
+- Every colour comes from `Palette` in `Theme.cs` through `Theme.*` (Bg, Nav, Card, CardSoft, CardHi, CardHover, RowIdle, NavHover, Field, Chip, Border, Hairline...). No `Color.FromArgb` greys outside Theme.cs; a new colour is a new token with a value in all three palettes. `Palette.Dark` must stay value-for-value the original look (a test checks it).
+- `Theme.Ink`/`KnobOn` = dark on accent fills. `Theme.AccentText` = accent as text or thin glyph (darker on Light). `Ux.Edge` draws the 1px `Theme.Hairline` on OLED/Light (nothing on Dark).
+- Live switch: owner-drawn controls repaint; native controls get Back/ForeColor remapped by role (`Theme.Remap`), read for the whole tree first, then set (children inherit colours, so remapping in one pass double-maps). Title bar via `Theme.ApplyTitleBar`; OLED/Light draw a 1px hairline across the top of the main window. `Ux.Dark`/`Ux.Retheme` swap DarkMode_Explorer / Explorer scrollbars. The tray icon follows the taskbar, not the theme.
+- Tests: `tests/ThemeTests.cs`. `EchoaTests.exe render <dir>` writes every page and the flyout in each theme.
