@@ -506,7 +506,7 @@ namespace Echoa
         {
             menu.Items.Clear();
             var open = Mi("Open Echoa", () => OpenMain(null, null));
-            open.Font = new Font(menu.Font, FontStyle.Bold);
+            open.Font = Theme.UiSemi(menu.Font.SizeInPoints);   // Lexend Bold has only a Bold face
             menu.Items.Add(open);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Mi("Exit Echoa", Exit));

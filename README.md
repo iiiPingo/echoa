@@ -22,6 +22,7 @@ EarTrumpet couldn't change the Windows default output, its device list was huge,
 
 ## New in 1.8.0
 - Theme picker in Settings: Dark (as before), OLED (pure black) and Light, like Minibar. It changes the window, the flyout and the menus right away.
+- Uses Lexend, the same font as Minibar. It's built into Echoa.exe, so nothing gets installed.
 
 ## New in 1.7.2
 - Alt+F4 on the flyout no longer breaks the tray icon, Exit or Minibar's Stop.
