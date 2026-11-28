@@ -5,7 +5,7 @@ Volume mixer for the Windows tray (replaces EarTrumpet). C# WinForms, .NET Frame
 ## Build and test
 - `cd src && dotnet build -c Release`. On Linux it builds against Mono's reference assemblies (`mono-devel`).
 - Version lives in `src/Echoa.csproj` (`<Version>`). Bump it every release; Minibar compares it with the GitHub tag.
-- Release asset: `Echoa-x.y.z.zip` containing `Echoa/Echoa.exe`, `Echoa.exe.config`, `README.txt`.
+- Release asset: `Echoa-x.y.z.zip` containing `Echoa/Echoa.exe`, `Echoa.exe.config`, `README.txt`, `Lexend-OFL.txt` (copy of `src/fonts/OFL.txt`, since 1.8.0).
 - Settings: `%APPDATA%\Echoa\settings.ini`. Errors go to `crash.log` there. Never touch these in code or commits.
 
 ## Gotchas
@@ -34,4 +34,5 @@ Volume mixer for the Windows tray (replaces EarTrumpet). C# WinForms, .NET Frame
 - Every colour comes from `Palette` in `Theme.cs` through `Theme.*` (Bg, Nav, Card, CardSoft, CardHi, CardHover, RowIdle, NavHover, Field, Chip, Border, Hairline...). No `Color.FromArgb` greys outside Theme.cs; a new colour is a new token with a value in all three palettes. `Palette.Dark` must stay value-for-value the original look (a test checks it).
 - `Theme.Ink`/`KnobOn` = dark on accent fills. `Theme.AccentText` = accent as text or thin glyph (darker on Light). `Ux.Edge` draws the 1px `Theme.Hairline` on OLED/Light (nothing on Dark).
 - Live switch: owner-drawn controls repaint; native controls get Back/ForeColor remapped by role (`Theme.Remap`), read for the whole tree first, then set (children inherit colours, so remapping in one pass double-maps). Title bar via `Theme.ApplyTitleBar`; OLED/Light draw a 1px hairline across the top of the main window. `Ux.Dark`/`Ux.Retheme` swap DarkMode_Explorer / Explorer scrollbars. The tray icon follows the taskbar, not the theme.
+- Font (since 1.8.0): Lexend Medium/Bold embedded from `src/fonts` (same files as Minibar), loaded by `AppFonts` in Theme.cs; `Theme.Ui/UiSemi/UiTitle` fall back to Segoe UI if it fails. Lexend Bold has only a Bold face: never `new Font(someUiFont, FontStyle.Bold)`, use `Theme.UiSemi`. The tests csproj embeds the fonts too.
 - Tests: `tests/ThemeTests.cs`. `EchoaTests.exe render <dir>` writes every page and the flyout in each theme.
