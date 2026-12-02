@@ -25,6 +25,11 @@ namespace Echoa
         void SettingsChanged();
         void SetAccent(Color c);
         void SetTheme(ThemeMode m);
+        void SaveSoon();                     // settings changed outside the toggles (sidebar state)
+        List<ShazamFind> Shazams { get; }    // songs found, oldest first
+        void ForgetShazam(ShazamFind f);
+        void ClearShazams();
+        void OpenLink(string url);
         Rectangle MainBounds { get; set; }   // remembered window position/size (empty = centred default)
     }
 
@@ -276,10 +281,25 @@ namespace Echoa
     {
         readonly IMainHost app;
         readonly float s;
-        readonly string[] pages = { "Inputs", "Devices", "Apps", "Settings" };
+        readonly string[] pages = { "Inputs", "Devices", "Apps", "Shazams", "Settings" };
+        readonly string[] navGlyphs = { Theme.GMic, Theme.GSpeakers, Theme.GApp, null /* drawn: Icons.Listen */, Theme.GSettings };
+        // Ctrl+1..4 stay what they were before Shazams came in; Ctrl+5 is the new page
+        static readonly string[] hotkeyPages = { "Inputs", "Devices", "Apps", "Settings", "Shazams" };
         readonly List<Panel> pagePanels = new List<Panel>();
-        readonly Font fBody, fSmall, fTitle, fNav, fH2;
+        readonly Font fBody, fSmall, fTitle, fNav, fH2, fLogo, fNavIcon;
         int page, hoverNav = -1;
+
+        // sidebar: the same collapsible one as Tonic (168 px open, 52 px folded, 180 ms ease-out slide)
+        public const double SidebarAnimMs = 180;
+        bool sidebarCollapsed, hoverLogo, downLogo;
+        int curNavW, animFromW, animTargetW;
+        readonly Timer navTimer;
+        readonly Stopwatch navClock = new Stopwatch();
+        readonly ToolTip tip;
+        string lastTipKey = "";
+        const TextFormatFlags TipFlags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+        static readonly string VersionText = FormatVersion(typeof(MainWindow).Assembly.GetName().Version);
+        internal static string FormatVersion(Version v) => v == null ? "" : "v" + v.Major + "." + v.Minor + "." + Math.Max(0, v.Build);
 
         // inputs
         MixList mix;
@@ -295,14 +315,32 @@ namespace Echoa
         string boundDev;   // the device whose name is in the name box
         // apps
         ItemList remembered, hiddenApps;
+        // shazams
+        ShazamList shazamList;
+        FlatBtn clearShazams;
+        Timer clearArm;
         // settings
         readonly List<Tuple<Toggle, Func<bool>>> settingToggles = new List<Tuple<Toggle, Func<bool>>>();
 
         int S(float v) => (int)Math.Round(v * s);
-        int NavW => S(176);
+        int ExpandedNavW => S(168);
+        int CollapsedNavW => S(52);
+        int NavW => curNavW > 0 ? curNavW : ExpandedNavW;
         int W => S(800);
         int H => S(640);
-        Rectangle Content => new Rectangle(NavW + S(28), S(22), W - NavW - S(52), H - S(44));
+        // the page area next to a nav of width navW
+        Rectangle ContentFor(int navW) => new Rectangle(navW + S(28), S(22), Math.Max(S(200), ClientSize.Width - navW - S(52)), Math.Max(S(200), ClientSize.Height - S(44)));
+
+        // Tonic's slide: ease-out cubic from one width to the other, never past either end
+        public static int ComputeSidebarWidth(int fromW, int toW, double elapsedMs, double durationMs = SidebarAnimMs)
+        {
+            if (durationMs <= 0) return toW;
+            double t = Math.Max(0.0, Math.Min(1.0, elapsedMs / durationMs));
+            double ease = 1.0 - Math.Pow(1.0 - t, 3);
+            int w = (int)Math.Round(fromW + (toW - fromW) * ease);
+            int lo = Math.Min(fromW, toW), hi = Math.Max(fromW, toW);
+            return Math.Max(lo, Math.Min(hi, w));
+        }
 
         public MainWindow(IMainHost a, string startPage, string devId)
         {
@@ -318,16 +356,49 @@ namespace Echoa
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             using (var g = CreateGraphics()) s = g.DpiX / 96f;
+            // folded or not as it was left, straight away (no slide at start)
+            sidebarCollapsed = app.S.SidebarCollapsed;
+            curNavW = animFromW = animTargetW = sidebarCollapsed ? CollapsedNavW : ExpandedNavW;
+            navTimer = new Timer { Interval = 16 };
+            navTimer.Tick += (o, e) => { try { StepSidebarAnim(); } catch (Exception ex) { navTimer.Stop(); Log.Crash(ex); } };
             ClientSize = new Size(W, H);
             fBody = Theme.Ui(10f);
             fSmall = Theme.Ui(9f);
             fTitle = Theme.UiTitle(15f);
             fH2 = Theme.UiSemi(10.5f);
-            fNav = Theme.Ui(10.5f);
+            fNav = Theme.Ui(10f);
+            fLogo = Theme.UiTitle(13f);
+            fNavIcon = new Font(Theme.IconFont, 10.5f);
+
+            // owner-drawn so it follows the theme (the native tooltip is a white box)
+            tip = new ToolTip { InitialDelay = 350, ReshowDelay = 100, AutoPopDelay = 4000, OwnerDraw = true };
+            tip.Popup += (o, e) =>
+            {
+                try
+                {
+                    string t = tip.GetToolTip(e.AssociatedControl) ?? "";
+                    var sz = TextRenderer.MeasureText(t, fSmall, new Size(int.MaxValue, int.MaxValue), TipFlags);
+                    e.ToolTipSize = new Size(sz.Width + S(18), sz.Height + S(10));
+                }
+                catch (Exception ex) { Log.Crash(ex); }
+            };
+            tip.Draw += (o, e) =>
+            {
+                try
+                {
+                    var g = e.Graphics;
+                    using (var b = new SolidBrush(Theme.MenuBack)) g.FillRectangle(b, e.Bounds);
+                    using (var pen = new Pen(Theme.Hairline.IsEmpty ? Theme.Border : Theme.Hairline, 1))
+                        g.DrawRectangle(pen, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+                    TextRenderer.DrawText(g, e.ToolTipText, fSmall, e.Bounds, Theme.Text, TipFlags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                }
+                catch (Exception ex) { Log.Crash(ex); }
+            };
 
             BuildInputs();
             BuildDevices();
             BuildApps();
+            BuildShazams();
             BuildSettings();
             ModelChanged();
             if (devId != null) pick.Select(devId);
@@ -345,7 +416,7 @@ namespace Echoa
         {
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.Escape && !(dName != null && dName.Box.Focused)) { Close(); e.Handled = true; }
-            if (e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D4) { ShowPage(e.KeyCode - Keys.D1); e.Handled = true; }
+            if (e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D5) { ShowPage(Array.IndexOf(pages, hotkeyPages[e.KeyCode - Keys.D1])); e.Handled = true; }
         }
 
         public void ShowPageFor(string pageName, string devId)
@@ -358,7 +429,7 @@ namespace Echoa
         // ------------------------------------------------------------ helpers
         Panel NewPage(string title, string subtitle)
         {
-            var c = Content;
+            var c = ContentFor(NavW);
             var p = new Panel { Location = c.Location, Size = c.Size, BackColor = Theme.Bg, Visible = false, Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
             p.Controls.Add(new Label { Text = title, Font = fTitle, ForeColor = Theme.Text, AutoSize = true, Location = new Point(0, 0), BackColor = Theme.Bg });
             if (subtitle != null)
@@ -555,6 +626,46 @@ namespace Echoa
             }).ToList());
         }
 
+        void BuildShazams()
+        {
+            var p = NewPage("Shazams", "Songs Echoa found. The song button in the flyout finds more.");
+            shazamList = new ShazamList(s) { Location = new Point(0, S(68)), Size = new Size(p.Width, p.Height - S(68)), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+            shazamList.Clicked += (f, part) =>
+            {
+                if (part == "yt") app.OpenLink(f.YouTubeUrl);
+                else if (part == "sp") app.OpenLink(f.SpotifyUrl);
+                else if (part == "forget") { app.ForgetShazam(f); shazamList.ForgetCachedCover(f.Key); }
+            };
+            p.Controls.Add(shazamList);
+            // Clear all asks twice: the first click arms it for a few seconds
+            clearShazams = new FlatBtn("Clear all", s) { Width = S(110), Location = new Point(p.Width - S(110) - S(8), 0), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            clearArm = new Timer { Interval = 3000 };
+            clearArm.Tick += (o, e) => { clearArm.Stop(); clearShazams.Text = "Clear all"; clearShazams.Invalidate(); };
+            clearShazams.Click += (o, e) =>
+            {
+                if (clearArm.Enabled) { clearArm.Stop(); clearShazams.Text = "Clear all"; app.ClearShazams(); }
+                else if (shazamList.Count > 0) { clearShazams.Text = "Sure? Click again"; clearArm.Start(); }
+                clearShazams.Invalidate();
+            };
+            p.Controls.Add(clearShazams);
+            clearShazams.BringToFront();
+        }
+
+        public void ShazamsChanged()
+        {
+            if (shazamList == null) return;
+            var list = app.Shazams;
+            for (int i = list.Count - 1; i >= 0 && i >= list.Count - 3; i--) shazamList.ForgetCachedCover(list[i].Key);   // a new find's cover may have just arrived
+            FillShazams();
+        }
+
+        void FillShazams()
+        {
+            var list = app.Shazams;
+            shazamList.SetItems(Enumerable.Range(0, list.Count).Select(i => list[list.Count - 1 - i]));
+            clearShazams.Enabled = list.Count > 0;
+        }
+
         void BuildSettings()
         {
             var p = NewPage("Settings", "Everything here takes effect right away.");
@@ -596,6 +707,7 @@ namespace Echoa
             Add("Gentle ramp-up when switching to headphones", "Starts low and eases up to the volume over about a second.", () => st.RampOn, v => st.RampOn = v);
             Add("Simple flyout: only the main output", "Hides the other devices so there's nothing to switch: just the main output and its apps. The arrow on the main output in the flyout flips this too.", () => st.SimpleFlyout, v => st.SimpleFlyout = v);
             Add("Show \"Now playing\" in the flyout", null, () => st.NowPlaying, v => st.NowPlaying = v);
+            Add("Shazam button in the flyout", "Finds the song your PC is playing: games, videos and streams too. It listens only when you click it, and asks Shazam over the internet.", () => st.ShazamButton, v => st.ShazamButton = v);
             Add("Mic controls in the flyout", "Replaces the logo at the bottom of the flyout: mute button, mic picker (click the name) and a mic test.", () => st.MicFooter, v => st.MicFooter = v);
             Add("Scroll on the tray icon changes volume", null, () => st.ScrollTray, v => st.ScrollTray = v);
             Add("Start Echoa with Windows", null, () => Settings.StartWithWindows, v => Settings.StartWithWindows = v);
@@ -604,7 +716,27 @@ namespace Echoa
             p.Controls.Add(folder);
         }
 
-        protected override void OnResize(EventArgs e) { base.OnResize(e); Invalidate(); }
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (navTimer != null && !navTimer.Enabled) LayoutAllPages();
+            Invalidate();
+        }
+
+        // every page next to the nav (navW: the width it is about to have)
+        void LayoutAllPages(int navW = -1)
+        {
+            // minimized (or not laid out yet): don't squeeze the pages, their anchored contents would lose their places
+            if (WindowState == FormWindowState.Minimized || ClientSize.Width < S(300) || ClientSize.Height < S(200)) return;
+            var c = ContentFor(navW < 0 ? NavW : navW);
+            foreach (var p in pagePanels) if (p.Bounds != c) p.Bounds = c;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            try { navTimer.Stop(); navTimer.Dispose(); tip.Dispose(); clearArm?.Dispose(); } catch { }
+        }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
@@ -648,16 +780,93 @@ namespace Echoa
 
         public void ValuesChanged() => mix.Invalidate();
 
-        // ------------------------------------------------------------ nav
-        Rectangle NavItem(int i) => new Rectangle(S(10), S(70) + i * S(40), NavW - S(20), S(36));
+        // ------------------------------------------------------------ nav (Tonic's sidebar)
+        float ExpandFrac => ExpandedNavW == CollapsedNavW
+            ? 1f
+            : Math.Max(0f, Math.Min(1f, (NavW - CollapsedNavW) / (float)(ExpandedNavW - CollapsedNavW)));
+
+        int PillPad => (int)Math.Round(S(8) + S(4) * ExpandFrac);
+
+        Rectangle LogoRect() => new Rectangle(PillPad, S(16), NavW - PillPad * 2, S(36));
+
+        Rectangle NavRect(int i) => new Rectangle(PillPad, S(74) + i * S(40), NavW - PillPad * 2, S(34));
+
+        Rectangle NavStrip(int extra) => new Rectangle(0, 0, NavW + extra, ClientSize.Height);
 
         void ShowPage(int i)
         {
             page = i;
             for (int k = 0; k < pagePanels.Count; k++) pagePanels[k].Visible = k == i;
-            if (i == 2) FillApps();
-            if (i == 3) foreach (var t in settingToggles) t.Item1.On = t.Item2();
+            if (pages[i] == "Apps") FillApps();
+            if (pages[i] == "Shazams") FillShazams();
+            if (pages[i] == "Settings") foreach (var t in settingToggles) t.Item1.On = t.Item2();
+            Invalidate(NavStrip(S(4)));
+        }
+
+        public bool SidebarCollapsed => sidebarCollapsed;
+
+        void ToggleSidebar()
+        {
+            sidebarCollapsed = !sidebarCollapsed;
+            app.S.SidebarCollapsed = sidebarCollapsed;
+            app.SaveSoon();
+            animFromW = NavW;
+            animTargetW = sidebarCollapsed ? CollapsedNavW : ExpandedNavW;
+            if (animTargetW > animFromW) LayoutAllPages(animTargetW);   // opening: lay out at the final width first
+            navClock.Restart();
+            if (!navTimer.Enabled) navTimer.Start();
+            UpdateSidebarTooltip();
+        }
+
+        void StepSidebarAnim()
+        {
+            if (IsDisposed) { navTimer.Stop(); return; }
+            double elapsed = navClock.Elapsed.TotalMilliseconds;
+            int prevW = NavW;
+            curNavW = ComputeSidebarWidth(animFromW, animTargetW, elapsed, SidebarAnimMs);
+            // the open page moves with the sidebar
+            if (page >= 0 && page < pagePanels.Count && WindowState != FormWindowState.Minimized)
+                pagePanels[page].Bounds = ContentFor(curNavW);
+            Invalidate(new Rectangle(0, 0, Math.Max(prevW, curNavW) + S(4), ClientSize.Height));
+            Update();
+            if (elapsed >= SidebarAnimMs || curNavW == animTargetW)
+            {
+                curNavW = animTargetW;
+                navTimer.Stop();
+                LayoutAllPages();
+                Invalidate(new Rectangle(0, 0, Math.Max(prevW, curNavW) + S(4), ClientSize.Height));
+            }
+        }
+
+        // for the tests: fold or unfold without the slide
+        internal void SetSidebarForTest(bool collapsed)
+        {
+            navTimer.Stop();
+            sidebarCollapsed = collapsed;
+            curNavW = animFromW = animTargetW = collapsed ? CollapsedNavW : ExpandedNavW;
+            LayoutAllPages();
             Invalidate();
+        }
+
+        internal void ToggleSidebarForTest() => ToggleSidebar();
+        internal void StepSidebarForTest() => StepSidebarAnim();
+        internal bool SidebarAnimating => navTimer.Enabled;
+        internal int NavWidthForTest => NavW;
+        internal Rectangle PageBoundsForTest(int i) => pagePanels[i].Bounds;
+
+        void UpdateSidebarTooltip()
+        {
+            string key = hoverLogo ? (sidebarCollapsed ? "logo:1" : "logo:0")
+                : (hoverNav >= 0 && sidebarCollapsed) ? "nav:" + hoverNav
+                : "";
+            if (key == lastTipKey) return;
+            lastTipKey = key;
+            if (hoverLogo)
+                tip.SetToolTip(this, sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar");
+            else if (hoverNav >= 0 && hoverNav < pages.Length && sidebarCollapsed)
+                tip.SetToolTip(this, pages[hoverNav]);
+            else
+                tip.SetToolTip(this, null);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -667,40 +876,118 @@ namespace Echoa
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Theme.Bg);
             using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 0, 0, NavW, ClientSize.Height);
-            // OLED / Light: the title bar is the same colour as the window, so a hairline marks where it ends (like Minibar)
+            // OLED / Light: the title bar is the same colour as the window, so a hairline marks where it ends (like Minibar);
+            // OLED also edges the nav on the right, like Tonic
             if (!Theme.Hairline.IsEmpty)
             {
                 g.SmoothingMode = SmoothingMode.None;   // a crisp 1px line, not two half-tone rows
-                using (var b = new SolidBrush(Theme.Hairline)) g.FillRectangle(b, 0, 0, ClientSize.Width, Math.Max(1, S(1)));
+                using (var b = new SolidBrush(Theme.Hairline))
+                {
+                    g.FillRectangle(b, 0, 0, ClientSize.Width, Math.Max(1, S(1)));
+                    if (Theme.Mode == ThemeMode.Oled) g.FillRectangle(b, NavW - 1, 0, 1, ClientSize.Height);
+                }
                 g.SmoothingMode = SmoothingMode.AntiAlias;
             }
-            Theme.DrawLogo(g, new RectangleF(S(18), S(20), S(30), S(30)));
-            TextRenderer.DrawText(g, "Echoa", Theme.UiTitle(13f), new Rectangle(S(56), S(18), S(110), S(34)), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+
+            float ef = ExpandFrac;
+            var lr = LogoRect();
+            if (downLogo) Theme.Fill(g, lr, Theme.CardHover, S(7));
+            else if (hoverLogo) Theme.Fill(g, lr, Theme.NavHover, S(7));
+            float glyphCollapsedX = lr.X + (lr.Width - S(28)) / 2f;
+            float glyphExpandedX = lr.X + S(4);
+            float glyphX = glyphCollapsedX + (glyphExpandedX - glyphCollapsedX) * ef;
+            Theme.DrawGlyph(g, new RectangleF(glyphX, lr.Y + (lr.Height - S(28)) / 2f, S(28), S(28)), Theme.GlyphColor, false);
+
+            var labelClip = new Rectangle(0, 0, Math.Max(0, NavW - S(8)), ClientSize.Height);
+            const TextFormatFlags clipFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+
+            if (ef > 0.08f)
+            {
+                var st = g.Save();
+                g.SetClip(labelClip);
+                TextRenderer.DrawText(g, "Echoa", fLogo, new Rectangle(lr.X + S(38), lr.Y, ExpandedNavW - S(54), lr.Height), Theme.Text, clipFlags);
+                g.Restore(st);
+            }
+
             for (int i = 0; i < pages.Length; i++)
             {
-                var r = NavItem(i);
-                if (i == page) { Theme.Fill(g, r, Theme.Card, S(6)); Ux.Edge(g, r, S(6), s); }
-                else if (i == hoverNav) Theme.Fill(g, r, Theme.NavHover, S(6));
-                if (i == page) Theme.Fill(g, new Rectangle(r.X, r.Y + S(9), S(3), r.Height - S(18)), Theme.Accent, S(1.5f));
-                TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(14), r.Y, r.Width - S(14), r.Height), i == page ? Theme.Text : Theme.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                var r = NavRect(i);
+                bool sel = i == page;
+                if (sel) { Theme.Fill(g, r, Theme.Card, S(7)); Ux.Edge(g, r, S(7), s); }
+                else if (i == hoverNav) Theme.Fill(g, r, Theme.NavHover, S(7));
+                if (sel) Theme.Fill(g, new RectangleF(r.X + S(2), r.Y + S(8), S(3), r.Height - S(16)), Theme.Accent, S(1.5f));
+
+                float iconCollapsedX = r.X + (r.Width - S(22)) / 2f;
+                float iconExpandedX = r.X + S(10);
+                int iconX = (int)Math.Round(iconCollapsedX + (iconExpandedX - iconCollapsedX) * ef);
+                var ir = new Rectangle(iconX, r.Y, S(22), r.Height);
+                if (navGlyphs[i] == null) Icons.Listen(g, new RectangleF(ir.X + S(2), ir.Y + (ir.Height - S(18)) / 2f, S(18), S(18)), sel ? Theme.AccentText : Theme.Sub);
+                else TextRenderer.DrawText(g, navGlyphs[i], fNavIcon, ir, sel ? Theme.AccentText : Theme.Sub, Ux.C);
+
+                if (ef > 0.08f)
+                {
+                    var st = g.Save();
+                    g.SetClip(labelClip);
+                    TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(36), r.Y, ExpandedNavW - S(60), r.Height), sel ? Theme.Text : Theme.Sub, clipFlags);
+                    g.Restore(st);
+                }
             }
-            TextRenderer.DrawText(g, "Version " + Application.ProductVersion, fSmall, new Rectangle(S(18), ClientSize.Height - S(40), NavW - S(20), S(20)), Theme.Dim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+
+            TextRenderer.DrawText(g, VersionText, fSmall, new Rectangle(0, ClientSize.Height - S(34), NavW, S(22)), Theme.Dim, Ux.C);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            bool hl = LogoRect().Contains(e.Location);
             int h = -1;
-            for (int i = 0; i < pages.Length; i++) if (NavItem(i).Contains(e.Location)) h = i;
-            if (h != hoverNav) { hoverNav = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            if (!hl)
+                for (int i = 0; i < pages.Length; i++) if (NavRect(i).Contains(e.Location)) { h = i; break; }
+            if (hl != hoverLogo || h != hoverNav)
+            {
+                hoverLogo = hl;
+                hoverNav = h;
+                Cursor = (hoverLogo || hoverNav >= 0) ? Cursors.Hand : Cursors.Default;
+                UpdateSidebarTooltip();
+                Invalidate(NavStrip(S(4)));
+            }
         }
 
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (hoverNav != -1) { hoverNav = -1; Invalidate(); } }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hoverLogo || downLogo || hoverNav >= 0)
+            {
+                hoverLogo = downLogo = false;
+                hoverNav = -1;
+                Cursor = Cursors.Default;
+                UpdateSidebarTooltip();
+                Invalidate(NavStrip(S(4)));
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (LogoRect().Contains(e.Location))
+            {
+                downLogo = true;
+                Invalidate(LogoRect());
+                return;
+            }
+            for (int i = 0; i < pages.Length; i++) if (NavRect(i).Contains(e.Location)) { ShowPage(i); return; }
+        }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            for (int i = 0; i < pages.Length; i++) if (NavItem(i).Contains(e.Location)) ShowPage(i);
+            if (!downLogo) return;
+            downLogo = false;
+            if (e.Button == MouseButtons.Left && LogoRect().Contains(e.Location))
+                ToggleSidebar();
+            else
+                Invalidate(LogoRect());
         }
 
         public void SyncSettings() { foreach (var t in settingToggles) t.Item1.On = t.Item2(); }

@@ -40,6 +40,8 @@ namespace Echoa
         public static readonly Color KnobOn = Color.FromArgb(24, 24, 24);   // a switched-on toggle's knob
         // accent used as text or a thin glyph: darker on Light so it stays readable on white
         public static Color AccentText => IsLight ? Mix(Accent, Color.Black, 0.45f) : Accent;
+        // the logo glyph alone (no tile) at the top of the sidebar: white, or the text colour on Light
+        public static Color GlyphColor => IsLight ? Text : Color.White;
 
         public static ThemeMode ParseMode(string s)
         {

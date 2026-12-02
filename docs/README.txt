@@ -1,0 +1,161 @@
+Echoa 1.9.0: volume mixer for the tray (formerly Sip)
+=====================================================
+
+NEW IN 1.9.0
+- "What song is this?": a song button in the flyout's Now playing strip. Click it and Echoa listens to
+  what your PC is playing (not your microphone) and finds the song with Shazam. It works for games,
+  videos and streams too: with nothing in Now playing, the flyout shows a small strip with just the button.
+  The button pulses while it listens; click it again to stop. It tries after about 4 seconds, again at
+  8 and 12 seconds, then says "Couldn't find it". With no sound at all it says "Nothing is playing".
+- A found song shows its cover, title and artist, with YouTube and Spotify buttons.
+  Click the title to copy "Artist - Title".
+- New Shazams page in the main window (Ctrl+5): every song Echoa found, newest first, with YouTube,
+  Spotify and Forget on each row, and Clear all (click it twice).
+- Settings has "Shazam button in the flyout" (on by default) to hide the button.
+- Echoa only goes online when you click the button. It sends Shazam a small fingerprint of the sound,
+  never the sound itself. It uses Shazam's unofficial endpoint, the same way the open-source SongRec app
+  does, so it could stop working if Shazam changes it.
+- Your finds are kept in %APPDATA%\Echoa\shazams.csv and their covers in %APPDATA%\Echoa\shazam\.
+  Updates never replace them.
+- The main window's sidebar folds to icons, like Tonic's: click the Echoa logo at the top. It slides
+  open and shut, shows each page's name as a tooltip while folded, and remembers how you left it.
+  The logo at the top is now Echoa's bean on its own, and the version sits at the bottom of the sidebar.
+
+
+NEW IN 1.8.0
+- Settings has a Theme picker: Dark (the usual look), OLED (pure black, great on OLED screens) and Light.
+  It's the same as Minibar's. The main window, the flyout, the menus and the title bar all switch right away.
+- Your choice is saved as theme= in settings.ini (dark, oled or light).
+- Echoa now uses Lexend, the same font as Minibar. It's built into Echoa.exe, so nothing is installed.
+  Its license is in Lexend-OFL.txt.
+
+NEW IN 1.7.2 (a full round of bug fixes)
+- Alt+F4 on the flyout just closes it. It used to break the flyout and Exit until Echoa was killed.
+- Touchpad scrolling changes the volume at the normal speed instead of about 10 times too fast.
+- The Inputs page scrolls, so every microphone can be reached.
+- A name you're typing always stays with the right device.
+- Sliders let go when something interrupts a drag (like Alt+Tab).
+- The flyout can't open behind the taskbar, and ramp-up can't get stuck at a low volume.
+- Your settings are safe if the file is briefly locked at startup.
+- If you move or rename Echoa, Start with Windows shows as off. Turn it on to fix it.
+- Echoa reconnects by itself when the Windows Audio service restarts.
+- Smaller fixes: tray tooltip, failed device switches, drop-down text, window size and maximize.
+
+NEW IN 1.7.1
+- The version number is clean again (no long code after it).
+- Accent colours stay visible at any window size. They used to get covered when the window was made wider.
+- In a narrow window, setting descriptions end in "..." instead of being cut in half.
+
+NEW IN 1.7
+- A small arrow at the right of your main output in the flyout turns minimal mode on and off:
+  the other outputs fold away (or open back up) with a smooth animation, and the flyout resizes with it.
+  Same setting as "Simple flyout" on the Settings page. Enter on the main output does it from the keyboard.
+
+NEW IN 1.6.1
+- Right-click menus have rounded corners and rounded hover highlights on Windows 11
+  (Windows 10 keeps square menus).
+
+NEW IN 1.6
+- Smooth scrolling in the flyout and the main window's lists (touchpads scroll by the pixel).
+- "Echoa.exe --exit" closes a running Echoa cleanly (Minibar uses it for Stop and updates).
+
+New in 1.5.1
+------------
+- The mic toggle now sits where the Echoa logo was. Muted = the button lights up in your accent colour.
+- Click the mic's name to open a small mic picker inside the flyout (no more right-click menu).
+
+New in 1.5
+----------
+- Mic controls in the flyout footer: a mute button for your default mic, its name, and a Test button
+  that shows a live level bar (in your accent colour) while you talk.
+- The "When it disconnects, switch to" list on the Devices page is now dark like the rest of Echoa.
+
+Install / update
+----------------
+Coming from Sip: exit Sip first (right-click its ring > Exit Sip). Echoa brings over all of Sip's settings
+by itself the first time it starts, and moves "start with Windows" to Echoa. The old Sip folder can be deleted.
+
+1. Close the old Echoa first (right-click the ring > Exit Echoa), then unzip over it,
+   e.g. C:\Claude Projects\Echoa, and run Echoa.exe. Your settings carry over.
+   If Windows SmartScreen warns, click "More info" > "Run anyway" (it's unsigned).
+2. Echoa puts its ring on the taskbar by itself the first time it runs (Windows 11 normally hides new
+   tray icons in the ^ overflow). It may take a few seconds to move out. If it ever doesn't:
+   Settings > Personalization > Taskbar > Other system tray icons > Echoa: On.
+   If you hide it yourself later, Echoa respects that.
+3. Echoa has no hotkeys. Everything is a click away.
+
+The flyout (click the ring, or Win+B then Enter)
+-------------------------------------------------
+- Now playing (top): cover art, title, artist, previous / play-pause / next for whatever Windows sees playing.
+  Turn it off in Settings. Echoa only checks it while the flyout is open.
+- Every output device is a row: name, mute button, slider, and a dot. The filled dot is the default.
+- Click a device row to make it the Windows default (console, multimedia and communications).
+- The default device's apps sit open under it. Click an app's icon to mute it.
+  White app names are playing right now; grey ones are idle.
+- Other devices stay closed. Their "3 apps" chip opens their apps without switching.
+- Scroll over any slider to nudge it by 2. Scroll over the tray ring to change the default device's volume.
+- A small tick on a device's slider marks its volume limit (when limits are on).
+- Right-click a device: make default, show its apps, play test sound, don't let it take over, hide, device settings.
+- Right-click an app: mute, forget its remembered volume, hide it.
+- Footer (bottom): the mic button mutes or unmutes your default mic (lit up in your accent colour = muted).
+  Click the mic's name to pick another mic, or open Microphone settings. Esc or a click outside closes the picker.
+  Test shows a live level bar for that mic; talk and it moves. Stop, closing the flyout, or 30 seconds ends it.
+  While the test runs Windows shows its "microphone in use" icon, because Echoa is listening to measure
+  the level. Nothing is recorded or saved. With the mic controls off, the footer shows the Echoa logo again.
+- The gear opens the main window. Clicking anywhere else, or Esc, closes the flyout.
+
+Keyboard: Up/Down (or Tab) move, Left/Right change by 2 (Shift or PageUp/PageDown: 10),
+Enter makes a device default (on an app: mute), Shift+Enter opens a device's apps,
+Space or M mutes, the Menu key opens the right-click menu, Esc closes.
+
+The main window (gear in the flyout, or right-click the ring > Open Echoa)
+-------------------------------------------------------------------------
+Inputs    Your microphones. Click one to make it the default mic, mute button, volume slider.
+Devices   Pick a device on the left, then:
+          - Name in Echoa: your own name for it (leave empty for the Windows name)
+          - Show in the flyout (hide the duplicate XM5 here)
+          - Make it the output when it connects (e.g. the WH-1000XM5)
+          - When it disconnects, switch to: e.g. Speakers
+          - Don't let it take over when it connects (e.g. the SteelSeries)
+          - Volume limit: Echoa keeps it at or below this level (needs "Volume limits" on in Settings)
+          - Play test sound: a short chime on just that device
+          Devices that aren't connected but have settings are listed too, so you can change them any time.
+Apps      Remembered app volumes (Forget) and hidden apps (Show).
+Settings  Simple flyout: shows only the main output and its apps (no other devices, nothing to switch),
+          for anyone who just wants one volume and their apps.
+          Mic controls in the flyout: the footer mic area instead of the logo (on by default).
+          Accent colour (presets or your own; tints the flyout, window, logo, tray ring and mic level bar;
+          the exe icon stays cocoa) and every feature's on/off switch. They take effect right away.
+          Off by default: Volume limits, Gentle ramp-up when switching to headphones.
+
+Notes on how things behave
+--------------------------
+- Device volume memory: when a device reconnects, Echoa puts back its last volume,
+  even if a Bluetooth headset pushes its own level right after connecting.
+- App volume memory: only volumes you set in Echoa are remembered, so a game resetting itself can't overwrite them.
+- Take-over block: if a marked device becomes the default within 10 s of connecting and you didn't ask for it,
+  Echoa switches straight back. Choosing it yourself always works.
+- Ramp-up: when the output switches to headphones or a headset, the volume starts at a quarter and eases up
+  over about a second. Moving the volume yourself stops it.
+- Mic test: only runs while you've pressed Test and the flyout is open; otherwise Echoa never opens the mic.
+- Running Echoa.exe again opens the main window. It can be resized or maximized and remembers its size.
+
+Not in this version
+-------------------
+- Ducking music while someone talks: left for later (doing it properly needs constant level checks).
+- Hearing yourself back through the speakers during the mic test: left out (echo and feedback risk).
+- Hotkeys: none, by choice.
+- Per-app output routing (Stage 3): only if you ask.
+
+Files
+-----
+%APPDATA%\Echoa\settings.ini   settings, remembered volumes, per-device rules (edit only while Echoa is closed)
+%APPDATA%\Echoa\crash.log      anything that went wrong (Echoa keeps running)
+%APPDATA%\Echoa\shazams.csv   songs the song button found (time, title, artist, Spotify link, cover link)
+%APPDATA%\Echoa\shazam\       their cover pictures
+
+Building
+--------
+source\ builds with: dotnet build -c Release (needs .NET Framework 4.8 reference assemblies;
+the csproj points FrameworkPathOverride at Mono's, which is how it's built on Linux).
+logo\make_ico.py regenerates echoa.ico (python3 make_ico.py echoa.ico).

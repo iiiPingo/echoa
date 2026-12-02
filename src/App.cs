@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -47,7 +48,10 @@ namespace Echoa
 
     static class Log
     {
-        public static string Path => System.IO.Path.Combine(Settings.Dir, "crash.log");
+#pragma warning disable CS0649   // set only by the tests
+        internal static string DirOverride;   // the tests log to a temp folder, never to the real crash.log
+#pragma warning restore CS0649
+        public static string Path => System.IO.Path.Combine(DirOverride ?? Settings.Dir, "crash.log");
         static readonly object gate = new object();
         public static void Crash(Exception ex)
         {
@@ -56,7 +60,7 @@ namespace Echoa
             {
                 lock (gate)
                 {
-                    Directory.CreateDirectory(Settings.Dir);
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
                     var fi = new FileInfo(Path);
                     if (fi.Exists && fi.Length > 1024 * 1024) File.Delete(Path);   // never let it grow forever
                     File.AppendAllText(Path, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + ex + "\r\n\r\n");
@@ -78,7 +82,7 @@ namespace Echoa
         readonly TrayIcon tray;
         readonly EchoaPanel panel;
         readonly Media media;
-        readonly System.Windows.Forms.Timer saveTimer, mediaTimer, micTimer;
+        readonly System.Windows.Forms.Timer saveTimer, mediaTimer, micTimer, shazamMsgTimer;
         MicMeter micMeter;
         DateTime micTestUntil;
         readonly ContextMenuStrip menu;
@@ -114,6 +118,12 @@ namespace Echoa
             mediaTimer.Tick += (o, e) => media.Refresh();
             micTimer = new System.Windows.Forms.Timer { Interval = 33 };
             micTimer.Tick += (o, e) => Safe(MicTimerTick);
+            shazamMsgTimer = new System.Windows.Forms.Timer { Interval = 4000 };
+            shazamMsgTimer.Tick += (o, e) => Safe(() =>
+            {
+                shazamMsgTimer.Stop();
+                if (ShazamPhase == ShazamPhase.Message) { ShazamPhase = ShazamPhase.Idle; panel.ModelChanged(); }
+            });
 
             tray = new TrayIcon { WheelEnabled = S.ScrollTray };
             tray.Activated += kb => Safe(() => ToggleFlyout(kb));
@@ -145,7 +155,7 @@ namespace Echoa
 
         static void Safe(Action a) { try { a(); } catch (Exception ex) { Log.Crash(ex); } }
 
-        void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }
+        public void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }
 
         DevSnap Default => Snap.Devices.FirstOrDefault(d => d.Id == Snap.DefaultId);
         DevSnap FindDev(string id) => Snap.Devices.FirstOrDefault(d => d.Id == id) ?? Snap.Inputs.FirstOrDefault(d => d.Id == id);
@@ -381,6 +391,7 @@ namespace Echoa
         public void SettingsChanged()
         {
             PushSettings();
+            if (!S.ShazamButton && ShazamPhase != ShazamPhase.Idle) { CancelShazam(); ShowShazamIdle(); }
             if (!S.MicFooter) MicTest(false);
             tray.WheelEnabled = S.ScrollTray;
             if (S.CapsOn) foreach (var d in Snap.Devices) engine.EnforceCap(d.Id);
@@ -449,6 +460,12 @@ namespace Echoa
 
         void PanelVisibility()
         {
+            // a found song stays in the strip until the flyout has shown it and closed
+            if (ShazamPhase == ShazamPhase.Found)
+            {
+                if (panel.Visible) shazamSeen = true;
+                else if (shazamSeen) ShowShazamIdle();
+            }
             if (!panel.Visible && micMeter != null) MicTest(false);
             bool on = panel.Visible && S.NowPlaying;
             if (on && !mediaTimer.Enabled) { media.Refresh(); mediaTimer.Start(); }
@@ -457,6 +474,138 @@ namespace Echoa
         }
 
         public bool ShowNowPlaying => S.NowPlaying && Media != null;
+
+        // ------------------------------------------------------------ "what song is this?"
+        public bool ShazamOn => S.ShazamButton;
+        public ShazamPhase ShazamPhase { get; private set; }
+        public ShazamFind ShazamFound { get; private set; }
+        public string ShazamMessage { get; private set; } = "";
+        ShazamJob shazamJob;
+        LoopbackCapture shazamCap;
+        bool shazamSeen;
+        List<ShazamFind> shazams;
+        bool shazamsBlocked;
+
+        public void ShazamClick()
+        {
+            if (ShazamPhase == ShazamPhase.Listening) { CancelShazam(); ShowShazamIdle(); return; }
+            CancelShazam();
+            ShowShazamIdle();
+            var cap = new LoopbackCapture();
+            ShazamJob job = null;
+            // the answer comes on a worker thread; after Exit there is no UI left to tell
+            job = new ShazamJob(cap, (o, f) => { if (exiting) return; try { ui.Post(_ => Safe(() => ShazamDone(job, o, f)), null); } catch { } });
+            shazamCap = cap;
+            shazamJob = job;
+            engine.StartListen(cap);
+            job.Start();
+            ShazamPhase = ShazamPhase.Listening;
+            panel.ModelChanged();
+        }
+
+        void CancelShazam()
+        {
+            if (shazamJob == null) return;
+            shazamJob.Cancel();
+            engine.StopListen(shazamCap);
+            shazamJob = null;
+            shazamCap = null;
+        }
+
+        void ShowShazamIdle()
+        {
+            shazamMsgTimer.Stop();
+            var old = ShazamFound;
+            ShazamFound = null;
+            ShazamPhase = ShazamPhase.Idle;
+            shazamSeen = false;
+            if (old?.Art != null) { var a = old.Art; old.Art = null; a.Dispose(); }
+            panel.ModelChanged();
+        }
+
+        void ShazamMessageFor(string text)
+        {
+            ShazamMessage = text;
+            ShazamPhase = ShazamPhase.Message;
+            shazamMsgTimer.Stop();
+            shazamMsgTimer.Start();
+        }
+
+        void ShazamDone(ShazamJob job, ShazamOutcome o, ShazamFind f)
+        {
+            if (job != shazamJob) return;   // one that was stopped
+            engine.StopListen(shazamCap);
+            shazamJob = null;
+            shazamCap = null;
+            switch (o)
+            {
+                case ShazamOutcome.Found:
+                    f.Art = ShazamHistory.LoadCover(f, panel.ArtPx);
+                    AddShazam(f);
+                    ShazamFound = f;
+                    ShazamPhase = ShazamPhase.Found;
+                    shazamSeen = panel.Visible;
+                    break;
+                case ShazamOutcome.Silence: ShazamMessageFor("Nothing is playing"); break;
+                case ShazamOutcome.Cancelled: ShazamPhase = ShazamPhase.Idle; break;
+                default: ShazamMessageFor("Couldn't find it"); break;
+            }
+            panel.ModelChanged();
+        }
+
+        // the history, read the first time it's needed
+        public List<ShazamFind> Shazams
+        {
+            get
+            {
+                if (shazams == null)
+                {
+                    shazams = ShazamHistory.Load(ShazamHistory.FilePath, out shazamsBlocked);
+                    if (shazamsBlocked) Log.Crash(new System.IO.InvalidDataException("shazams.csv couldn't be read completely, so Echoa won't write to it"));
+                }
+                return shazams;
+            }
+        }
+
+        void SaveShazams() { if (!shazamsBlocked) ShazamHistory.Save(ShazamHistory.FilePath, Shazams); }
+
+        void AddShazam(ShazamFind f)
+        {
+            Shazams.Add(f);
+            SaveShazams();
+            main?.ShazamsChanged();
+        }
+
+        public void ForgetShazam(ShazamFind f)
+        {
+            if (!Shazams.Remove(f)) return;
+            if (!shazamsBlocked) ShazamHistory.DeleteCover(f, Shazams);
+            SaveShazams();
+            main?.ShazamsChanged();
+        }
+
+        public void ClearShazams()
+        {
+            var all = Shazams.ToList();
+            Shazams.Clear();
+            if (!shazamsBlocked) foreach (var f in all) ShazamHistory.DeleteCover(f, Shazams);
+            SaveShazams();
+            main?.ShazamsChanged();
+        }
+
+        // only web links Echoa made itself (YouTube / Spotify), in the default browser
+        public void OpenLink(string url)
+        {
+            if (!Uri.TryCreate(url ?? "", UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps) return;
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Crash(ex); }
+        }
+
+        public void CopyText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            try { Clipboard.SetDataObject(text, true, 5, 100); } catch (Exception ex) { Log.Crash(ex); }
+        }
 
         // ------------------------------------------------------------ main window
         public void OpenMain(string page, string devId)
@@ -558,6 +707,8 @@ namespace Echoa
             Safe(saveTimer.Stop);
             Safe(mediaTimer.Stop);
             Safe(() => MicTest(false));
+            Safe(CancelShazam);
+            Safe(shazamMsgTimer.Stop);
             Safe(S.Save);
             Safe(media.Dispose);
             Safe(engine.Dispose);

@@ -47,6 +47,21 @@ namespace Echoa
         public void UnhideApp(string exe) { }
         public void SettingsChanged() { }
         public void SetAccent(Color c) { }
+        public bool ShazamOn => S.ShazamButton;
+        public ShazamPhase ShazamPhase { get; set; }
+        public ShazamFind ShazamFound { get; set; }
+        public string ShazamMessage { get; set; } = "";
+        public int ShazamClicks;
+        public void ShazamClick() { ShazamClicks++; }
+        public List<string> Opened = new List<string>();
+        public void OpenLink(string url) { Opened.Add(url); }
+        public string Copied;
+        public void CopyText(string text) { Copied = text; }
+        public List<ShazamFind> Shazams { get; } = new List<ShazamFind>();
+        public void ForgetShazam(ShazamFind f) { Shazams.Remove(f); Main?.ShazamsChanged(); }
+        public void ClearShazams() { Shazams.Clear(); Main?.ShazamsChanged(); }
+        public int Saves;
+        public void SaveSoon() { Saves++; }
         // like App.SetTheme
         public MainWindow Main;
         public EchoaPanel Panel;
@@ -71,7 +86,7 @@ namespace Echoa
         {
             "; Echoa settings. Echoa rewrites this file; edit it while Echoa is closed.",
             "volumememory=1", "appmemory=0", "scrolltray=1", "scrollstep=5", "blocksteal=1", "rules=1", "limits=1", "rampup=0",
-            "nowplaying=1", "accent=#123456", "theme=oled", "simpleflyout=1", "micfooter=0", "window=-8,10,-1200,-700",
+            "nowplaying=1", "accent=#123456", "theme=oled", "simpleflyout=1", "micfooter=0", "sidebarcollapsed=1", "shazambutton=0", "window=-8,10,-1200,-700",
             "dev.{id}=hide=1|nosteal=0|vol=0.37|cap=0.8|auto=1|fallback={other}|name=Desk|label=Speakers",
             "app.spotify.exe=0.42", "hideapp.game.exe=Game",
         };
@@ -79,6 +94,7 @@ namespace Echoa
         [STAThread]
         static int Main(string[] args)
         {
+            Log.DirOverride = Path.Combine(Path.GetTempPath(), "EchoaTests-log-" + Guid.NewGuid().ToString("N"));
             // read-only: does this file come back exactly the same through Echoa's parser?
             if (args.Length == 2 && args[0] == "--format-check")
             {
@@ -91,6 +107,7 @@ namespace Echoa
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             // pictures of every page and the flyout in every theme: EchoaTests.exe render <dir>
             if (args.Length == 2 && args[0] == "render") { RenderThemes(args[1]); return 0; }
+            if (args.Length == 1 && args[0] == "live") return LiveCheck();
 
             T("#2 wheel: small touchpad steps add up to one notch", WheelLogic);
             T("#10 locked file is never replaced", SettingsLocked);
@@ -115,6 +132,8 @@ namespace Echoa
             RunBatch2();
             RunBatch3();
             RunThemes();
+            RunSidebar();
+            RunShazam();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed;
         }

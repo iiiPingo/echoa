@@ -41,6 +41,8 @@ namespace Echoa
         public string Theme = "dark";    // theme=dark | oled | light (like Minibar)
         public bool SimpleFlyout;        // flyout shows only the main output and its apps
         public bool MicFooter = true;    // mic mute + level test in the flyout footer
+        public bool SidebarCollapsed;    // main window's sidebar folded to icons
+        public bool ShazamButton = true; // "what song is this?" button in the flyout
         public int WinX, WinY, WinW, WinH;   // main window bounds (W/H negative = maximized; 0 = default)
         public readonly Dictionary<string, DevPrefs> Devices = new Dictionary<string, DevPrefs>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, float> AppVolumes = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
@@ -146,6 +148,8 @@ namespace Echoa
                             case "theme": s.Theme = Echoa.Theme.ModeName(Echoa.Theme.ParseMode(v)); break;
                             case "simpleflyout": s.SimpleFlyout = v == "1"; break;
                             case "micfooter": s.MicFooter = v != "0"; break;
+                            case "sidebarcollapsed": s.SidebarCollapsed = v == "1"; break;
+                            case "shazambutton": s.ShazamButton = v != "0"; break;
                             case "window":
                                 var wv = v.Split(',');
                                 if (wv.Length == 4 && int.TryParse(wv[0], out int wx) && int.TryParse(wv[1], out int wy) && int.TryParse(wv[2], out int ww) && int.TryParse(wv[3], out int wh))
@@ -201,6 +205,8 @@ namespace Echoa
                 "theme=" + Theme,
                 "simpleflyout=" + B(SimpleFlyout),
                 "micfooter=" + B(MicFooter),
+                "sidebarcollapsed=" + B(SidebarCollapsed),
+                "shazambutton=" + B(ShazamButton),
                 "window=" + WinX + "," + WinY + "," + WinW + "," + WinH,
             };
             foreach (var kv in Devices.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
