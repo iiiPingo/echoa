@@ -268,6 +268,15 @@ namespace Echoa
             return p;
         }
 
+        // root-mean-square level, to tell which output is really playing (a short ding has a high peak but little energy)
+        public static double Rms(float[] x, int count)
+        {
+            if (count <= 0) return 0;
+            double s = 0;
+            for (int i = 0; i < count; i++) s += (double)x[i] * x[i];
+            return Math.Sqrt(s / count);
+        }
+
         // low-pass at 7.2 kHz (windowed sinc), then read it at 16 kHz with linear steps between samples;
         // quiet audio is brought up so the peak sits near full scale (Shazam's peak picking has a floor)
         public static short[] To16k(float[] x, int count, int rate)
