@@ -12,6 +12,9 @@ NEW IN 1.9.0
 - New Shazams page in the main window (Ctrl+5): every song Echoa found, newest first, with YouTube,
   Spotify and Forget on each row, and Clear all (click it twice).
 - Settings has "Shazam button in the flyout" (on by default) to hide the button.
+- Finding the same song again within 10 minutes doesn't add a second row.
+- Tip: it finds songs best from the middle or the chorus. Anime openings and other songs with popular
+  covers can come back as a cover version; try again further into the song.
 - Echoa only goes online when you click the button. It sends Shazam a small fingerprint of the sound,
   never the sound itself. It uses Shazam's unofficial endpoint, the same way the open-source SongRec app
   does, so it could stop working if Shazam changes it.
