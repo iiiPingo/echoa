@@ -1,3 +1,5 @@
+// Part of Echoa, GPL-3.0. The Shazam signature and request are ported from SongRec
+// (https://github.com/marin-m/SongRec, GPL-3.0, by marin-m).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
