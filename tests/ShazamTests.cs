@@ -30,6 +30,8 @@ namespace Echoa
             T("shazam: a later try can still find it", ShazamJobFindsLater);
             T("shazam: network trouble ends as a failure, logged", ShazamJobFails);
             T("shazam: a click while listening stops it at once", ShazamJobCancel);
+            T("shazam: music on another output than the default (SteelSeries Sonar) is still heard", ShazamJobOtherOutput);
+            T("shazam: a loud game on one output doesn't hide the music on another", ShazamJobTwoOutputs);
             T("shazam: times read Today / Yesterday / date", ShazamWhen);
             T("shazam: the same song found again within minutes is saved once", ShazamRepeat);
             UI("shazam: flyout shows the song strip even with nothing playing", ShazamStripCompact);
@@ -327,6 +329,52 @@ namespace Echoa
             j.Cancel();
             Check(t.Wait(2000), "stopped");
             Check(sw.ElapsedMilliseconds < 1500 && got.SequenceEqual(new[] { ShazamOutcome.Cancelled }), "cancelled quickly");
+        }
+
+        static KeyValuePair<float[], int> Out(float[] a) => new KeyValuePair<float[], int>(a, 16000);
+
+        // Sonar: the default output ("Gaming") is silent, the song plays on "Media" / "Aux"
+        static void ShazamJobOtherOutput()
+        {
+            var got = new List<ShazamOutcome>(); int calls = 0;
+            var j = new ShazamJob(null, (o, f) => got.Add(o))
+            {
+                Heard = a => new List<KeyValuePair<float[], int>> { Out(Music(4)), Out(new float[16000 * 4]), Out(new float[16000 * 4]) },
+                Recognizer = s => { calls++; return new ShazamFind { Title = "T" }; }, Rate = 16000, Marks = new[] { 0, 0, 0 }
+            };
+            j.Run();
+            Check(got.SequenceEqual(new[] { ShazamOutcome.Found }) && calls == 1, "found from the playing output: " + string.Join(",", got));
+            got.Clear(); calls = 0;
+            var all = new ShazamJob(null, (o, f) => got.Add(o))
+            {
+                Heard = a => new List<KeyValuePair<float[], int>> { Out(new float[16000 * 4]), Out(new float[16000 * 4]) },
+                Recognizer = s => { calls++; return null; }, Rate = 16000, Marks = new[] { 0, 0, 0 }
+            };
+            all.Run();
+            Check(got.SequenceEqual(new[] { ShazamOutcome.Silence }) && calls == 0, "every output silent: nothing is playing");
+        }
+
+        static void ShazamJobTwoOutputs()
+        {
+            var got = new List<ShazamOutcome>(); var tried = new List<int>();
+            var game = Music(4).Select((v, i) => (float)Math.Sin(i * 0.37) * 0.9f).ToArray();
+            var song = Music(4);
+            var j = new ShazamJob(null, (o, f) => got.Add(o))
+            {
+                Heard = a => new List<KeyValuePair<float[], int>> { Out(game), Out(song), Out(Music(4)) },
+                Recognizer = s => { tried.Add(s.PeakCount); return tried.Count == 2 ? new ShazamFind { Title = "T" } : null; },
+                Rate = 16000, Marks = new[] { 0, 0, 0 }
+            };
+            j.Run();
+            Check(got.SequenceEqual(new[] { ShazamOutcome.Found }) && tried.Count == 2, "the second output found it in the first try: " + tried.Count);
+            got.Clear(); tried.Clear();
+            var k = new ShazamJob(null, (o, f) => got.Add(o))
+            {
+                Heard = a => new List<KeyValuePair<float[], int>> { Out(song), Out(song), Out(song) },
+                Recognizer = s => { tried.Add(1); return null; }, Rate = 16000, Marks = new[] { 0, 0, 0 }
+            };
+            k.Run();
+            Check(got.SequenceEqual(new[] { ShazamOutcome.NotFound }) && tried.Count == 3 * ShazamJob.MaxOutputsPerTry, "at most two outputs per try: " + tried.Count);
         }
 
         static void ShazamRepeat()

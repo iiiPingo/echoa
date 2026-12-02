@@ -23,11 +23,12 @@ namespace Echoa
                     for (int i = 0; i < n; i++) w.Write((short)(Math.Sin(2 * Math.PI * 1000 * i / rate) * 3000));
                 }
                 var cap = new LoopbackCapture();
-                bool opened = false; float peak = 0; int got = 0;
+                bool opened = false; float peak = 0; int got = 0, outs = 0;
                 var t = new Thread(() =>
                 {
                     opened = cap.Open(null);
                     if (!opened) return;
+                    outs = cap.Outputs;
                     var sw = System.Diagnostics.Stopwatch.StartNew();
                     while (sw.ElapsedMilliseconds < 2200) { cap.Pump(); Thread.Sleep(20); }
                     var a = cap.Take(12);
@@ -39,7 +40,7 @@ namespace Echoa
                 Thread.Sleep(300);
                 using (var sp = new System.Media.SoundPlayer(wav)) sp.PlaySync();
                 t.Join(5000);
-                Console.WriteLine("LIVE loopback: opened=" + opened + " rate=" + cap.Rate + " samples=" + got + " peak=" + peak.ToString("0.0000") + " failed=" + cap.Failed);
+                Console.WriteLine("LIVE loopback: opened=" + opened + " outputs=" + outs + " rate=" + cap.Rate + " samples=" + got + " peak=" + peak.ToString("0.0000") + " failed=" + cap.Failed);
                 if (!opened || got == 0 || peak < 0.01f) fails++;
             }
             catch (Exception ex) { Console.WriteLine("LIVE loopback error: " + ex.Message); fails++; }
