@@ -849,6 +849,7 @@ namespace Echoa
         }
 
         internal void ToggleSidebarForTest() => ToggleSidebar();
+        internal void SetNavWidthForTest(int w) { navTimer.Stop(); curNavW = w; }
         internal void StepSidebarForTest() => StepSidebarAnim();
         internal bool SidebarAnimating => navTimer.Enabled;
         internal int NavWidthForTest => NavW;
@@ -899,7 +900,8 @@ namespace Echoa
             Theme.DrawGlyph(g, new RectangleF(glyphX, lr.Y + (lr.Height - S(28)) / 2f, S(28), S(28)), Theme.GlyphColor, false);
 
             var labelClip = new Rectangle(0, 0, Math.Max(0, NavW - S(8)), ClientSize.Height);
-            const TextFormatFlags clipFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+            // PreserveGraphicsClipping: without it TextRenderer ignores SetClip and names spill past the sliding sidebar
+            const TextFormatFlags clipFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
 
             if (ef > 0.08f)
             {
