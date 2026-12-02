@@ -73,13 +73,20 @@ namespace Echoa
             started?.Invoke(req);
             byte[] body = Encoding.UTF8.GetBytes(RequestBody(sig, now));
             req.ContentLength = body.Length;
-            using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
             string json;
-            using (var resp = (HttpWebResponse)req.GetResponse())
-            using (var rs = resp.GetResponseStream())
-                json = ReadAll(rs, 4 * 1024 * 1024);
+            // one deadline for the whole request (Timeout alone counts each step, and not DNS)
+            using (Deadline(req))
+            {
+                using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var rs = resp.GetResponseStream())
+                    json = ReadAll(rs, 4 * 1024 * 1024);
+            }
             return Parse(json);
         }
+
+        static IDisposable Deadline(WebRequest req) =>
+            new System.Threading.Timer(_ => { try { req.Abort(); } catch { } }, null, TimeoutMs, System.Threading.Timeout.Infinite);
 
         static string ReadAll(Stream s, int max)
         {
@@ -125,7 +132,7 @@ namespace Echoa
                     }
                     if (f.Spotify.Length > 0) break;
                 }
-            if (f.Key.Length == 0) f.Key = "t" + ((uint)(f.Artist + "|" + f.Title).GetHashCode()).ToString("x8");
+            if (f.Key.Length == 0) f.Key = FallbackKey(f);
             return f;
         }
 
@@ -151,6 +158,15 @@ namespace Echoa
             return null;
         }
 
+        // no track key in the answer: a stable name for the cover file, from the artist and title
+        internal static string FallbackKey(ShazamFind f)
+        {
+            var b = Encoding.UTF8.GetBytes(f.Artist + "|" + f.Title);
+            uint a = ShazamSignature.Crc32(b, 0, b.Length);
+            Array.Reverse(b);
+            return "t" + a.ToString("x8") + ShazamSignature.Crc32(b, 0, b.Length).ToString("x8");
+        }
+
         static string Clean(string s) => (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
 
         static string SafeKey(string k)
@@ -173,6 +189,7 @@ namespace Echoa
             lock (rnd) req.UserAgent = Agents[rnd.Next(Agents.Length)];
             started?.Invoke(req);
             byte[] data;
+            using (Deadline(req))
             using (var resp = (HttpWebResponse)req.GetResponse())
             using (var rs = resp.GetResponseStream())
             {
