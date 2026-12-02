@@ -32,7 +32,7 @@ The song button uses Shazam's unofficial endpoint, the same way [SongRec](https:
 
 ## Third-party
 - [Lexend](https://fonts.google.com/specimen/Lexend), SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
-- The song fingerprint follows [SongRec](https://github.com/marin-m/SongRec)'s Shazam signature format and algorithm.
+- The song fingerprint and Shazam request are ported from [SongRec](https://github.com/marin-m/SongRec) by marin-m, GPL-3.0.
 
 ## License
-PolyForm Noncommercial 1.0.0: free for non-commercial use. See `LICENSE`.
+GPL-3.0 from 1.9.0, because the song finder is ported from SongRec (GPL-3.0). See `LICENSE`. Copyright (c) 2026 Anas (iiiPingo). Versions up to 1.8.0 were released under PolyForm Noncommercial 1.0.0.

@@ -13,6 +13,8 @@ NEW IN 1.9.0
   Spotify and Forget on each row, and Clear all (click it twice).
 - Settings has "Shazam button in the flyout" (on by default) to hide the button.
 - Finding the same song again within 10 minutes doesn't add a second row.
+- Echoa is now open source under GPL-3.0 (LICENSE.txt), because the song finder is ported from SongRec,
+  which is GPL-3.0. The source is at github.com/iiiPingo/echoa.
 - Tip: it finds songs best from the middle or the chorus. Anime openings and other songs with popular
   covers can come back as a cover version; try again further into the song.
 - Echoa only goes online when you click the button. It sends Shazam a small fingerprint of the sound,
