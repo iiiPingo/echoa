@@ -13,6 +13,7 @@ namespace Echoa
             T("sidebar: folded state is saved and read back", SidebarSetting);
             UI("sidebar: starts folded when saved folded, with no slide", SidebarStartsFolded);
             UI("sidebar: the logo folds it, the page follows, the state is saved", SidebarToggle);
+            UI("sidebar: names never spill past the sidebar while it slides", SidebarLabelsClipped);
         }
 
         static void SidebarEasing()
@@ -61,6 +62,31 @@ namespace Echoa
                 float s = w.DeviceDpi / 96f;
                 Check(Math.Abs(w.NavWidthForTest - 52 * s) <= 1, "52 px nav, got " + w.NavWidthForTest);
                 Check(w.PageBoundsForTest(0).X == w.NavWidthForTest + (int)Math.Round(28 * s), "page starts next to the folded nav");
+            }
+            finally { w.Dispose(); }
+        }
+
+        static void SidebarLabelsClipped()
+        {
+            var h = Host();
+            var w = Window(h, "Inputs", null);
+            try
+            {
+                float s = w.DeviceDpi / 96f;
+                foreach (int navW in new[] { 70, 90, 110, 140 })
+                {
+                    int nw = (int)Math.Round(navW * s);
+                    w.SetNavWidthForTest(nw);
+                    using (var b = new System.Drawing.Bitmap(w.ClientSize.Width, w.ClientSize.Height))
+                    {
+                        using (var g = System.Drawing.Graphics.FromImage(b))
+                            C(w, "OnPaint", new System.Windows.Forms.PaintEventArgs(g, new System.Drawing.Rectangle(0, 0, b.Width, b.Height)));
+                        int bg = Theme.Bg.ToArgb();
+                        for (int x = nw + 1; x < nw + (int)(20 * s); x++)
+                            for (int y = (int)(60 * s); y < (int)(300 * s); y++)
+                                Check(b.GetPixel(x, y).ToArgb() == bg, "text past a " + navW + " px sidebar at " + x + "," + y);
+                    }
+                }
             }
             finally { w.Dispose(); }
         }
