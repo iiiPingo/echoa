@@ -23,5 +23,7 @@
     <Reference Include="System.Drawing" />
     <EmbeddedResource Include="..\src\fonts\Lexend-Medium.ttf" LogicalName="fonts.Lexend-Medium.ttf" />
     <EmbeddedResource Include="..\src\fonts\Lexend-Bold.ttf" LogicalName="fonts.Lexend-Bold.ttf" />
+    <!-- peaks from SongRec's reference code for the synthetic audio in ShazamTests.Synth -->
+    <EmbeddedResource Include="shazam-ref-peaks.txt" LogicalName="shazam-ref-peaks.txt" />
   </ItemGroup>
 </Project>

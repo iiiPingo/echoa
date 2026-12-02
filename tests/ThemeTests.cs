@@ -173,7 +173,10 @@ namespace Echoa
             var w = Window(h, "Inputs", null);
             var p = Flyout(h);
             h.Main = w; h.Panel = p;
-            string[] pages = { "Inputs", "Devices", "Apps", "Settings" };
+            h.Shazams.Add(new ShazamFind { Time = DateTime.Now.AddDays(-3), Title = "Older song", Artist = "Another artist", Key = "" });
+            h.Shazams.Add(new ShazamFind { Time = DateTime.Now, Title = "Found song", Artist = "Some artist", Key = "" });
+            w.ShazamsChanged();
+            string[] pages = { "Inputs", "Devices", "Apps", "Shazams", "Settings" };
             foreach (var m in new[] { ThemeMode.Dark, ThemeMode.Oled, ThemeMode.Light })
             {
                 h.SetTheme(m);
@@ -193,6 +196,42 @@ namespace Echoa
                     }
                 }
             }
+            // the song strip: nothing playing, listening, found
+            var media = h.Media;
+            foreach (var m in new[] { ThemeMode.Dark, ThemeMode.Oled, ThemeMode.Light })
+            {
+                h.SetTheme(m);
+                void Shot(string name)
+                {
+                    p.Relayout(); Pump(30);
+                    using (var b = new Bitmap(p.ClientSize.Width, p.ClientSize.Height))
+                    {
+                        using (var g = Graphics.FromImage(b)) { g.Clear(Theme.Bg); p.PaintAll(g); }
+                        b.Save(Path.Combine(dir, Theme.ModeName(m) + "-flyout-" + name + ".png"));
+                    }
+                }
+                h.Media = null; h.ShazamPhase = ShazamPhase.Idle; Shot("song-idle");
+                h.ShazamPhase = ShazamPhase.Listening; Shot("song-listening");
+                h.Media = media; Shot("song-listening-media");
+                h.ShazamPhase = ShazamPhase.Found;
+                h.ShazamFound = new ShazamFind { Title = "A found song with a long title", Artist = "The artist" };
+                Shot("song-found");
+                h.Media = null; h.ShazamPhase = ShazamPhase.Message; h.ShazamMessage = "Couldn't find it"; Shot("song-message");
+                h.ShazamPhase = ShazamPhase.Idle; h.ShazamFound = null; h.Media = media;
+            }
+            // the sidebar folded to icons, in each theme
+            w.SetSidebarForTest(true);
+            foreach (var m in new[] { ThemeMode.Dark, ThemeMode.Oled, ThemeMode.Light })
+            {
+                h.SetTheme(m);
+                w.ShowPageForTest(0); Pump(60);
+                using (var b = new Bitmap(w.Width, w.Height))
+                {
+                    w.DrawToBitmap(b, new Rectangle(0, 0, w.Width, w.Height));
+                    b.Save(Path.Combine(dir, Theme.ModeName(m) + "-collapsed.png"));
+                }
+            }
+            w.SetSidebarForTest(false);
             w.Dispose(); p.Dispose();
             Console.WriteLine("rendered to " + dir);
         }

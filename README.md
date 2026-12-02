@@ -9,6 +9,7 @@
 - Stops a device (like a USB headset) from taking over the default when it connects.
 - Remembers volumes per device and per app, plus auto-switch rules.
 - Now playing strip with cover art and media controls.
+- A song button that finds what your PC is playing (games, videos, streams), with a history page.
 - Dark, OLED and Light themes, and scroll on the tray icon to change volume.
 
 Formerly called **Sip**. Old Sip settings are copied over on first start.
@@ -26,8 +27,12 @@ dotnet build -c Release
 ```
 On Linux it builds against Mono (`mono-devel`).
 
+## Song finder
+The song button uses Shazam's unofficial endpoint, the same way [SongRec](https://github.com/marin-m/SongRec) does. It only goes online when you click it and sends a fingerprint, never the audio. It could stop working if Shazam changes that endpoint.
+
 ## Third-party
 - [Lexend](https://fonts.google.com/specimen/Lexend), SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
+- The song fingerprint follows [SongRec](https://github.com/marin-m/SongRec)'s Shazam signature format and algorithm.
 
 ## License
 PolyForm Noncommercial 1.0.0: free for non-commercial use. See `LICENSE`.

@@ -142,8 +142,36 @@ namespace Echoa
             Publish();
         }
 
+        // ------------------------------------------------------------ "what song is this?": loopback capture on this thread
+        LoopbackCapture listen;
+        Timer listenTimer;
+
+        public void StartListen(LoopbackCapture c) => Post(() =>
+        {
+            StopListenNow();
+            listen = c;
+            if (c.Open(en)) listenTimer = new Timer(_ => Post(PumpListen), null, 20, 20);
+            else listen = null;
+        });
+
+        public void StopListen(LoopbackCapture c) => Post(() => { if (listen == c) StopListenNow(); else c.Close(); });
+
+        void PumpListen()
+        {
+            if (listen != null && !listen.Pump()) StopListenNow();
+        }
+
+        void StopListenNow()
+        {
+            try { listenTimer?.Dispose(); } catch { }
+            listenTimer = null;
+            listen?.Close();
+            listen = null;
+        }
+
         void Shutdown()
         {
+            try { StopListenNow(); } catch { }
             try { if (en != null && nc != null) en.UnregisterEndpointNotificationCallback(nc); } catch { }
             foreach (var d in devs.Values) d.Close();
             foreach (var d in ins.Values) d.Close();

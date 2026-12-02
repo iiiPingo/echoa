@@ -35,6 +35,14 @@ namespace Echoa
         void MicTest(bool on);
         void SetDefaultInput(string id);
         void SetSimpleFlyout(bool on);  // the fold arrow on the main output
+        // "what song is this?" in the strip
+        bool ShazamOn { get; }
+        ShazamPhase ShazamPhase { get; }
+        ShazamFind ShazamFound { get; }
+        string ShazamMessage { get; }
+        void ShazamClick();             // start, or stop while listening
+        void OpenLink(string url);
+        void CopyText(string text);
     }
 
     class EchoaPanel : Form
@@ -96,9 +104,16 @@ namespace Echoa
         public int IconPx => S(20);
         public int ArtPx => S(40);
         bool npShown;                                   // "Now playing" strip laid out this time
-        int NpH => npShown ? S(60) : 0;
+        bool npCompact;                                 // the strip with only the song button (nothing playing in Windows' media)
+        int StripH => npCompact ? S(40) : S(54);
+        int NpH => npShown ? StripH + S(6) : 0;
         int ListTop => TopPad + NpH;
-        Rectangle NpRect => new Rectangle(Pad, TopPad, W - Pad * 2, S(54));
+        Rectangle NpRect => new Rectangle(Pad, TopPad, W - Pad * 2, StripH);
+        // the song button pulses while listening; "Copied" shows for a moment after a click on the title
+        readonly Timer pulse = new Timer { Interval = 33 };
+        readonly System.Diagnostics.Stopwatch pulseClock = new System.Diagnostics.Stopwatch();
+        readonly Timer copiedTimer = new Timer { Interval = 1500 };
+        bool copied;
 
         public EchoaPanel(IPanelHost h)
         {
@@ -135,6 +150,12 @@ namespace Echoa
             anim = new Timer { Interval = 10 };
             anim.Tick += (o, e) => AnimTick();
             foldAnim.Tick += (o, e) => FoldTick();
+            pulse.Tick += (o, e) =>
+            {
+                if (!Visible || host.ShazamPhase != ShazamPhase.Listening) { pulse.Stop(); if (Visible) Invalidate(NpRect); return; }
+                Invalidate(NpRect);
+            };
+            copiedTimer.Tick += (o, e) => { copiedTimer.Stop(); copied = false; if (Visible) Invalidate(NpRect); };
 
             Size = new Size(W, S(200));
             var _ = Handle;   // create the window now so the first open is instant
@@ -278,7 +299,10 @@ namespace Echoa
         // recompute rows and window size; keeps the edge next to the taskbar where it is
         public void Relayout()
         {
-            npShown = host.ShowNowPlaying;
+            var phase = host.ShazamPhase;
+            npShown = host.ShowNowPlaying || host.ShazamOn || phase != ShazamPhase.Idle;
+            npCompact = !host.ShowNowPlaying && !(phase == ShazamPhase.Found && host.ShazamFound != null);
+            if (phase == ShazamPhase.Listening && Visible && !pulse.Enabled) { pulseClock.Restart(); pulse.Start(); }
             BuildRows();
             var wa = WorkArea(lastAnchor);
             int maxView = Math.Max(S(120), wa.Height - S(24) - ListTop - FooterH);
@@ -356,6 +380,7 @@ namespace Echoa
             peeked.Clear();
             hover = null;
             picking = false;
+            pulse.Stop();
         }
 
         // ------------------------------------------------------------ minimal mode fold
@@ -688,46 +713,141 @@ namespace Echoa
             g.Restore(st);
         }
 
-        Rectangle NpButton(Rectangle nr, int i)
+        // what the strip shows and where its buttons sit, right to left (drawing and clicks use the same list)
+        List<KeyValuePair<string, Rectangle>> NpLayout(out Rectangle info, out Rectangle art)
         {
-            int bw = S(32), right = nr.Right - S(8);
-            return new Rectangle(right - bw * (3 - i), nr.Y + (nr.Height - bw) / 2, bw, bw);
+            var nr = NpRect;
+            var list = new List<KeyValuePair<string, Rectangle>>();
+            int bw = S(32), right = nr.Right - S(8), by = nr.Y + (nr.Height - bw) / 2;
+            void Btn(string k) { right -= bw; list.Add(new KeyValuePair<string, Rectangle>(k, new Rectangle(right, by, bw, bw))); }
+            void Chip(string k, string text)
+            {
+                int w = TextRenderer.MeasureText(text, fSmall, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + S(14);
+                right -= w;
+                list.Add(new KeyValuePair<string, Rectangle>(k, new Rectangle(right, nr.Y + (nr.Height - S(24)) / 2, w, S(24))));
+                right -= S(4);
+            }
+            var found = host.ShazamPhase == ShazamPhase.Found ? host.ShazamFound : null;
+            if (found != null)
+            {
+                if (host.ShazamOn) { Btn("np#shz"); right -= S(6); }
+                Chip("np#sp", "Spotify");
+                Chip("np#yt", "YouTube");
+            }
+            else
+            {
+                if (host.ShowNowPlaying) { Btn("np#next"); Btn("np#play"); Btn("np#prev"); }
+                if (host.ShazamOn) Btn("np#shz");
+            }
+            art = npCompact ? Rectangle.Empty : new Rectangle(nr.X + S(8), nr.Y + (nr.Height - ArtPx) / 2, ArtPx, ArtPx);
+            int tx = npCompact ? nr.X + S(14) : art.Right + S(10);
+            info = Rectangle.FromLTRB(tx, nr.Y, Math.Max(tx, right - S(6)), nr.Bottom);
+            if (found != null)
+            {
+                int tw = TextRenderer.MeasureText(found.Title, fName, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + S(2);
+                list.Add(new KeyValuePair<string, Rectangle>("np#title", new Rectangle(tx, nr.Y + S(7), Math.Min(tw, info.Width), S(22))));
+            }
+            return list;
         }
 
-        void DrawNowPlaying(Graphics g)
+        // for the tests: where a strip part is (Empty = not shown), and whether the strip is there at all
+        internal Rectangle StripPartForTest(string key)
         {
-            var np = host.Media;
-            var nr = NpRect;
-            Theme.Fill(g, nr, Theme.CardSoft, S(8));
-            Ux.Edge(g, nr, S(8), s);
-            if (np == null) return;
-            var gr = new Rectangle(nr.X + S(8), nr.Y + (nr.Height - ArtPx) / 2, ArtPx, ArtPx);
-            if (np.Art != null)
+            if (!npShown) return Rectangle.Empty;
+            foreach (var kv in NpLayout(out _, out _)) if (kv.Key == key) return kv.Value;
+            return Rectangle.Empty;
+        }
+        internal bool StripShownForTest => npShown;
+        internal bool StripCompactForTest => npCompact;
+
+        void DrawArt(Graphics g, Rectangle gr, Bitmap art, bool listen)
+        {
+            if (art != null)
             {
                 var st = g.Save();
                 using (var path = Theme.Round(gr, S(6))) g.SetClip(path, CombineMode.Intersect);
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(np.Art, gr);
+                g.DrawImage(art, gr);
                 g.Restore(st);
+                return;
+            }
+            Theme.Fill(g, gr, Theme.AccentSoft, S(6));
+            if (listen) Icons.Listen(g, RectangleF.Inflate(gr, -S(10), -S(10)), Theme.AccentText);
+            else TextRenderer.DrawText(g, Theme.GMusic, fIconSmall, gr, Theme.AccentText, C);
+        }
+
+        void DrawShazamButton(Graphics g, Rectangle b, bool hot)
+        {
+            var c = new PointF(b.X + b.Width / 2f, b.Y + b.Height / 2f);
+            var icon = new RectangleF(c.X - S(9), c.Y - S(9), S(18), S(18));
+            if (host.ShazamPhase == ShazamPhase.Listening)
+            {
+                // a ring grows out of the button and fades, the button breathes with it
+                double t = pulseClock.Elapsed.TotalSeconds % 1.2 / 1.2;
+                float ringR = S(11) + S(6) * (float)t;
+                using (var pen = new Pen(Color.FromArgb((int)(150 * (1 - t)), Theme.Accent), Math.Max(1.5f, S(2))))
+                    g.DrawEllipse(pen, c.X - ringR, c.Y - ringR, ringR * 2, ringR * 2);
+                Theme.Disc(g, c, S(12) + S(1.2f) * (float)Math.Sin(t * Math.PI), Theme.Accent);
+                Icons.Listen(g, icon, Theme.Ink);
+                return;
+            }
+            if (hot) Theme.Fill(g, b, Theme.CardHover, S(6));
+            Icons.Listen(g, icon, hot ? Theme.Text : Theme.Sub);
+        }
+
+        void DrawNowPlaying(Graphics g)
+        {
+            var np = host.ShowNowPlaying ? host.Media : null;
+            var nr = NpRect;
+            Theme.Fill(g, nr, Theme.CardSoft, S(8));
+            Ux.Edge(g, nr, S(8), s);
+            var buttons = NpLayout(out var info, out var art);
+            var phase = host.ShazamPhase;
+            var found = phase == ShazamPhase.Found ? host.ShazamFound : null;
+            string message = phase == ShazamPhase.Listening ? "Listening..." : phase == ShazamPhase.Message ? host.ShazamMessage ?? "" : null;
+            if (found != null)
+            {
+                DrawArt(g, art, found.Art, true);
+                bool th = Hov("np#title");
+                TextRenderer.DrawText(g, found.Title, fName, new Rectangle(info.X, nr.Y + S(7), info.Width, S(22)), th ? Theme.AccentText : Theme.Text, L);
+                string line2 = copied ? "Copied" : found.Artist;
+                if (line2.Length > 0)
+                    TextRenderer.DrawText(g, line2, fSmall, new Rectangle(info.X, nr.Y + S(28), info.Width, S(18)), copied ? Theme.AccentText : Theme.Sub, L);
+            }
+            else if (np != null)
+            {
+                DrawArt(g, art, np.Art, false);
+                string line1 = message ?? (np.Title.Length > 0 ? np.Title : np.Artist);
+                string line2 = message != null ? (np.Title.Length > 0 ? np.Title : np.Artist) : np.Title.Length > 0 ? np.Artist : "";
+                TextRenderer.DrawText(g, line1, fName, new Rectangle(info.X, nr.Y + S(7), info.Width, S(22)), Theme.Text, L);
+                if (line2.Length > 0)
+                    TextRenderer.DrawText(g, line2, fSmall, new Rectangle(info.X, nr.Y + S(28), info.Width, S(18)), Theme.Sub, L);
             }
             else
             {
-                Theme.Fill(g, gr, Theme.AccentSoft, S(6));
-                TextRenderer.DrawText(g, Theme.GMusic, fIconSmall, gr, Theme.AccentText, C);
+                string text = message ?? "What song is this?";
+                TextRenderer.DrawText(g, text, message != null ? fBody : fSmall, info, message != null ? Theme.Text : Theme.Dim, L);
             }
-            int tx = gr.Right + S(10), tr = NpButton(nr, 0).X - S(6);
-            TextRenderer.DrawText(g, np.Title.Length > 0 ? np.Title : np.Artist, fName, new Rectangle(tx, nr.Y + S(7), tr - tx, S(22)), Theme.Text, L);
-            string line2 = np.Title.Length > 0 ? np.Artist : "";
-            if (line2.Length > 0)
-                TextRenderer.DrawText(g, line2, fSmall, new Rectangle(tx, nr.Y + S(28), tr - tx, S(18)), Theme.Sub, L);
-            string[] glyphs = { Theme.GPrev, np.Playing ? Theme.GPause : Theme.GPlay, Theme.GNext };
-            string[] keys = { "np#prev", "np#play", "np#next" };
-            for (int i = 0; i < 3; i++)
+            foreach (var kv in buttons)
             {
-                var b = NpButton(nr, i);
-                bool h = Hov(keys[i]);
-                if (h) Theme.Fill(g, b, Theme.CardHover, S(6));
-                TextRenderer.DrawText(g, glyphs[i], i == 1 ? fIcon : fIconSmall, b, h ? Theme.Text : Theme.Sub, C);
+                var b = kv.Value;
+                bool h = Hov(kv.Key);
+                switch (kv.Key)
+                {
+                    case "np#shz": DrawShazamButton(g, b, h); break;
+                    case "np#yt":
+                    case "np#sp":
+                        Theme.Fill(g, b, h ? Theme.CardHover : Theme.Chip, S(6));
+                        TextRenderer.DrawText(g, kv.Key == "np#yt" ? "YouTube" : "Spotify", fSmall, b, h ? Theme.Text : Theme.Sub, C);
+                        break;
+                    case "np#prev":
+                    case "np#play":
+                    case "np#next":
+                        if (h) Theme.Fill(g, b, Theme.CardHover, S(6));
+                        string glyph = kv.Key == "np#prev" ? Theme.GPrev : kv.Key == "np#next" ? Theme.GNext : np != null && np.Playing ? Theme.GPause : Theme.GPlay;
+                        TextRenderer.DrawText(g, glyph, kv.Key == "np#play" ? fIcon : fIconSmall, b, h ? Theme.Text : Theme.Sub, C);
+                        break;
+                }
             }
         }
 
@@ -806,10 +926,11 @@ namespace Echoa
             if (npShown)
             {
                 var nr = NpRect;
-                if (NpButton(nr, 0).Contains(p)) return "np#prev";
-                if (NpButton(nr, 1).Contains(p)) return "np#play";
-                if (NpButton(nr, 2).Contains(p)) return "np#next";
-                if (nr.Contains(p)) return null;
+                if (nr.Contains(p))
+                {
+                    foreach (var kv in NpLayout(out _, out _)) if (kv.Value.Contains(p)) return kv.Key;
+                    return null;
+                }
             }
             if (p.Y < ListTop || p.Y >= ListTop + viewH) return null;
             if (foldAnim.Enabled) return null;   // no clicks on rows while they slide
@@ -911,6 +1032,15 @@ namespace Echoa
             if (k == "np#prev") { host.MediaCommand(2); return; }
             if (k == "np#play") { host.MediaCommand(0); if (host.Media != null) host.Media.Playing = !host.Media.Playing; Invalidate(); return; }
             if (k == "np#next") { host.MediaCommand(1); return; }
+            if (k == "np#shz") { host.ShazamClick(); Invalidate(); return; }
+            var hit = host.ShazamPhase == ShazamPhase.Found ? host.ShazamFound : null;
+            if (k == "np#yt") { if (hit != null) host.OpenLink(hit.YouTubeUrl); return; }
+            if (k == "np#sp") { if (hit != null) host.OpenLink(hit.SpotifyUrl); return; }
+            if (k == "np#title")
+            {
+                if (hit != null) { host.CopyText(hit.CopyText); copied = true; copiedTimer.Stop(); copiedTimer.Start(); Invalidate(NpRect); }
+                return;
+            }
             if (row == null) return;
             if (k.EndsWith("#mute")) host.DeviceMute(row.D.Id, !row.D.Muted);
             else if (k.EndsWith("#chip")) TogglePeek(row.D.Id);
