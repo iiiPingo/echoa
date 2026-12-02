@@ -31,12 +31,17 @@ namespace Echoa
             try
             {
                 if (en == null) en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
-                if (en.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Console, out var dev) != 0 || dev == null) { Failed = true; return false; }
-                var iid = Iids.AudioClient;
-                Marshal.ThrowExceptionForHR(dev.Activate(ref iid, Iids.CLSCTX_ALL, IntPtr.Zero, out object o));
-                client = (IAudioClient)o;
+                int hr = en.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Console, out var dev);
+                if (hr != 0 || dev == null) { Log.Crash(new COMException("song button: no default output to listen to", hr)); Failed = true; return false; }
+                try
+                {
+                    var iid = Iids.AudioClient;
+                    Marshal.ThrowExceptionForHR(dev.Activate(ref iid, Iids.CLSCTX_ALL, IntPtr.Zero, out object o));
+                    client = (IAudioClient)o;
+                }
+                finally { try { Marshal.ReleaseComObject(dev); } catch { } }
                 Marshal.ThrowExceptionForHR(client.GetMixFormat(out fmt));
-                if (!ReadFormat(fmt)) { Failed = true; return false; }
+                if (!ReadFormat(fmt)) { Log.Crash(new NotSupportedException("song button: unsupported output format, tag/bits " + Marshal.ReadInt16(fmt, 0) + "/" + bits)); Failed = true; Close(); return false; }
                 Marshal.ThrowExceptionForHR(client.Initialize(0 /* shared */, StreamFlagsLoopback, 20_000_000 /* 2 s */, 0, fmt, IntPtr.Zero));
                 var cid = Iids.CaptureClient;
                 Marshal.ThrowExceptionForHR(client.GetService(ref cid, out object co));
@@ -78,9 +83,11 @@ namespace Echoa
             {
                 for (int guard = 0; guard < 256; guard++)
                 {
-                    if (capture.GetNextPacketSize(out int n) != 0) { Failed = true; return false; }
+                    int hr = capture.GetNextPacketSize(out int n);
+                    if (hr != 0) { Log.Crash(new COMException("song button: capture stopped", hr)); Failed = true; return false; }
                     if (n == 0) break;
-                    if (capture.GetBuffer(out IntPtr data, out int frames, out int flags, out _, out _) != 0) { Failed = true; return false; }
+                    hr = capture.GetBuffer(out IntPtr data, out int frames, out int flags, out _, out _);
+                    if (hr != 0) { Log.Crash(new COMException("song button: capture stopped", hr)); Failed = true; return false; }
                     try
                     {
                         if (frames > 0)

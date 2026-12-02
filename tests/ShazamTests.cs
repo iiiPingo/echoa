@@ -202,6 +202,8 @@ namespace Echoa
             Check(f.YouTubeUrl == "https://www.youtube.com/results?search_query=AC%2FDC%20Rock%20%26%20Roll", f.YouTubeUrl);
             Check(f.SpotifyUrl == "https://open.spotify.com/search/AC%2FDC%20Rock%20%26%20Roll", f.SpotifyUrl);
             Check(new ShazamFind { Title = "Solo" }.CopyText == "Solo", "no artist");
+            var k1 = ShazamClient.FallbackKey(new ShazamFind { Title = "A", Artist = "B" });
+            Check(k1 == ShazamClient.FallbackKey(new ShazamFind { Title = "A", Artist = "B" }) && k1 != ShazamClient.FallbackKey(new ShazamFind { Title = "B", Artist = "A" }) && k1.Length == 17, "stable cover key " + k1);
         }
 
         static void ShazamHistoryRoundTrip()
