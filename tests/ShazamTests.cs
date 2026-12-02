@@ -31,6 +31,7 @@ namespace Echoa
             T("shazam: network trouble ends as a failure, logged", ShazamJobFails);
             T("shazam: a click while listening stops it at once", ShazamJobCancel);
             T("shazam: times read Today / Yesterday / date", ShazamWhen);
+            T("shazam: the same song found again within minutes is saved once", ShazamRepeat);
             UI("shazam: flyout shows the song strip even with nothing playing", ShazamStripCompact);
             UI("shazam: strip buttons listen, open links and copy", ShazamStripClicks);
             UI("shazam: turning the button off removes the strip", ShazamStripOff);
@@ -326,6 +327,17 @@ namespace Echoa
             j.Cancel();
             Check(t.Wait(2000), "stopped");
             Check(sw.ElapsedMilliseconds < 1500 && got.SequenceEqual(new[] { ShazamOutcome.Cancelled }), "cancelled quickly");
+        }
+
+        static void ShazamRepeat()
+        {
+            var t = new DateTime(2026, 12, 3, 2, 42, 35);
+            var list = new List<ShazamFind> { new ShazamFind { Time = t, Title = "Alchemist", Artist = "Alan Jones", Key = "430832263" } };
+            Check(ShazamHistory.IsRepeat(list, new ShazamFind { Time = t.AddMinutes(2), Title = "Alchemist", Artist = "Alan Jones", Key = "430832263" }, TimeSpan.FromMinutes(10)), "same key, 2 min later");
+            Check(ShazamHistory.IsRepeat(list, new ShazamFind { Time = t.AddMinutes(2), Title = "alchemist", Artist = "alan jones", Key = "" }, TimeSpan.FromMinutes(10)), "same title and artist");
+            Check(!ShazamHistory.IsRepeat(list, new ShazamFind { Time = t.AddMinutes(30), Title = "Alchemist", Artist = "Alan Jones", Key = "430832263" }, TimeSpan.FromMinutes(10)), "later on it counts again");
+            Check(!ShazamHistory.IsRepeat(list, new ShazamFind { Time = t.AddMinutes(1), Title = "Ring Of Fortune", Artist = "Eri Sasaki", Key = "271991534" }, TimeSpan.FromMinutes(10)), "another song");
+            Check(!ShazamHistory.IsRepeat(new List<ShazamFind>(), list[0], TimeSpan.FromMinutes(10)), "empty history");
         }
 
         static void ShazamWhen()

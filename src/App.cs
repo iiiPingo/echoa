@@ -571,6 +571,7 @@ namespace Echoa
 
         void AddShazam(ShazamFind f)
         {
+            if (ShazamHistory.IsRepeat(Shazams, f, TimeSpan.FromMinutes(10))) return;   // still shown in the flyout
             Shazams.Add(f);
             SaveShazams();
             main?.ShazamsChanged();

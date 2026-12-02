@@ -411,6 +411,16 @@ namespace Echoa
 
         static string Unformula(string v) => v.Length > 1 && v[0] == '\'' && "=+-@".IndexOf(v[1]) >= 0 ? v.Substring(1) : v;
 
+        // the same song as the last saved find, a few minutes ago (a second click on the same song): don't save it twice
+        public static bool IsRepeat(List<ShazamFind> list, ShazamFind f, TimeSpan within)
+        {
+            if (list.Count == 0) return false;
+            var last = list[list.Count - 1];
+            bool same = last.Key.Length > 0 && last.Key == f.Key
+                || string.Equals(last.Title, f.Title, StringComparison.OrdinalIgnoreCase) && string.Equals(last.Artist, f.Artist, StringComparison.OrdinalIgnoreCase);
+            return same && f.Time - last.Time >= TimeSpan.Zero && f.Time - last.Time <= within;
+        }
+
         public static string CoverPath(ShazamFind f) => f.Key.Length == 0 ? null : Path.Combine(CoverDir, f.Key + ".jpg");
 
         // a square copy of the cached cover, or null (read into memory, so the file is never kept open)
