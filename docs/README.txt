@@ -1,5 +1,11 @@
-Echoa 1.9.0: volume mixer for the tray (formerly Sip)
+Echoa 1.9.1: volume mixer for the tray (formerly Sip)
 =====================================================
+
+NEW IN 1.9.1
+- The song button now works with SteelSeries Sonar, Voicemeeter and other virtual mixers. It listens to
+  every output at once, not only the default one, so music on Sonar's Media or Aux channel is heard while
+  Gaming is the default. The loudest output gets tried first, then the next loudest, so a loud game or
+  call on one output doesn't hide the song on another. Thanks to ISdook for the fix.
 
 NEW IN 1.9.0
 - "What song is this?": a song button in the flyout's Now playing strip. Click it and Echoa listens to
@@ -7,10 +13,6 @@ NEW IN 1.9.0
   videos and streams too: with nothing in Now playing, the flyout shows a small strip with just the button.
   The button pulses while it listens; click it again to stop. It tries after about 4 seconds, again at
   8 and 12 seconds, then says "Couldn't find it". With no sound at all it says "Nothing is playing".
-- It listens to every output at once, not only the default one, so it works with SteelSeries Sonar,
-  Voicemeeter and other virtual mixers where music plays on a different output (Sonar's Media or Aux)
-  than the default (Gaming). The loudest output gets tried first, then the next loudest, so a loud game
-  or call on one output doesn't hide the song on another.
 - A found song shows its cover, title and artist, with YouTube and Spotify buttons.
   Click the title to copy "Artist - Title".
 - New Shazams page in the main window (Ctrl+5): every song Echoa found, newest first, with YouTube,
