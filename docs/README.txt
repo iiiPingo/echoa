@@ -1,5 +1,15 @@
-Echoa 1.9.1: volume mixer for the tray (formerly Sip)
+Echoa 1.9.2: volume mixer for the tray (formerly Sip)
 =====================================================
+
+NEW IN 1.9.2
+- Crisp vector Shazam logo for the song-finder button in the Now Playing strip, scaled cleanly across
+  Dark, OLED and Light themes.
+- Hovering the Shazam button shows a clean themed label ("Shazam", or "Cancel Shazam" while listening).
+- Smooth Shazam-style listening animation with expanding concentric pulse rings and a subtle breathe
+  effect that stops immediately when idle, finished or hidden.
+- Clicking a found song in the strip opens a compact Song Found card inside the flyout with rounded
+  cover art, title, artist, album (when available), and YouTube, Spotify and Copy buttons, without
+  closing the flyout.
 
 NEW IN 1.9.1
 - The song button now works with SteelSeries Sonar, Voicemeeter and other virtual mixers. It listens to

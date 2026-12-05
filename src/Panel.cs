@@ -571,6 +571,7 @@ namespace Echoa
             if (Hov("gear#")) Theme.Fill(g, gear, Theme.CardHover, S(6));
             TextRenderer.DrawText(g, Theme.GSettings, fIconSmall, gear, Hov("gear#") ? Theme.Text : Theme.Sub, C);
             if (host.MicOn) DrawMic(g);
+            if (!picking && !songCardOpen && npShown && Hov("np#shz")) DrawShazamTooltip(g);
             if (picking) DrawPicker(g);
             if (songCardOpen) DrawSongCard(g);
         }
@@ -917,6 +918,27 @@ namespace Echoa
                         break;
                 }
             }
+        }
+
+        internal string ShazamHoverLabelForTest =>
+            !npShown || picking || songCardOpen || !Hov("np#shz") ? null
+            : host.ShazamPhase == ShazamPhase.Listening ? "Cancel Shazam" : "Shazam";
+
+        void DrawShazamTooltip(Graphics g)
+        {
+            string label = ShazamHoverLabelForTest;
+            if (label == null) return;
+            var btn = NpLayout(out _, out _).FirstOrDefault(kv => kv.Key == "np#shz").Value;
+            if (btn.IsEmpty) return;
+            int tw = TextRenderer.MeasureText(g, label, fSmall, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + S(16);
+            int th = S(24);
+            int tx = Math.Max(Pad, Math.Min(W - Pad - tw, btn.X + (btn.Width - tw) / 2));
+            int ty = Math.Min(Height - FooterH - th - S(4), btn.Bottom + S(4));
+            var r = new Rectangle(tx, ty, tw, th);
+            Theme.Fill(g, Rectangle.Inflate(r, S(2), S(2)), Theme.Shadow, S(8));
+            Theme.Fill(g, r, Theme.MenuBack, S(6));
+            Theme.Stroke(g, r, Theme.Border, S(6), Math.Max(1f, s));
+            TextRenderer.DrawText(g, label, fSmall, r, Theme.Text, C);
         }
 
         // ------------------------------------------------------------ compact in-flyout "Song Found" card (Shazam style)

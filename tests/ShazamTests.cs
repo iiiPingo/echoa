@@ -40,6 +40,7 @@ namespace Echoa
             T("shazam: pulse animation math is smooth, staggered and bounded", ShazamPulseMath);
             UI("shazam: pulse timer starts on listen and stops on finish or hide", ShazamPulseTimerLifecycle);
             UI("shazam: song found card actions, fallbacks and dismiss without closing flyout", ShazamSongCard);
+            UI("shazam: button hover tooltip shows Shazam and Cancel Shazam", ShazamHoverTooltip);
         }
 
         // integers only, so SongRec's reference script makes exactly the same samples
@@ -577,6 +578,34 @@ namespace Echoa
                 }
             }
             finally { p.Dispose(); }
+        }
+
+        static void ShazamHoverTooltip()
+        {
+            var h = Host();
+            var p = Flyout(h);
+            try
+            {
+                Check(p.ShazamHoverLabelForTest == null, "no tooltip before hover");
+                var btn = Mid(p.StripPartForTest("np#shz"));
+                C(p, "OnMouseMove", new MouseEventArgs(MouseButtons.None, 0, btn.X, btn.Y, 0));
+                Check(p.ShazamHoverLabelForTest == "Shazam", "idle hover shows Shazam: " + p.ShazamHoverLabelForTest);
+
+                foreach (var m in new[] { ThemeMode.Dark, ThemeMode.Oled, ThemeMode.Light })
+                {
+                    h.SetTheme(m);
+                    using (var bmp = new Bitmap(p.ClientSize.Width, p.ClientSize.Height))
+                    using (var g = Graphics.FromImage(bmp)) { g.Clear(Theme.Bg); p.PaintAll(g); }
+                }
+
+                h.ShazamPhase = ShazamPhase.Listening;
+                p.Relayout(); Pump(30);
+                Check(p.ShazamHoverLabelForTest == "Cancel Shazam", "listening hover shows Cancel Shazam: " + p.ShazamHoverLabelForTest);
+
+                C(p, "OnMouseMove", new MouseEventArgs(MouseButtons.None, 0, 2, 2, 0));
+                Check(p.ShazamHoverLabelForTest == null, "moving away clears tooltip");
+            }
+            finally { p.Dispose(); Theme.SetMode(ThemeMode.Dark); }
         }
 
         static void ShazamStripOff()
