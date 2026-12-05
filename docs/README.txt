@@ -1,5 +1,11 @@
-Echoa 1.9.0: volume mixer for the tray (formerly Sip)
+Echoa 1.9.1: volume mixer for the tray (formerly Sip)
 =====================================================
+
+NEW IN 1.9.1
+- The song button now works with SteelSeries Sonar, Voicemeeter and other virtual mixers. It listens to
+  every output at once, not only the default one, so music on Sonar's Media or Aux channel is heard while
+  Gaming is the default. The loudest output gets tried first, then the next loudest, so a loud game or
+  call on one output doesn't hide the song on another. Thanks to ISdook for the fix.
 
 NEW IN 1.9.0
 - "What song is this?": a song button in the flyout's Now playing strip. Click it and Echoa listens to
