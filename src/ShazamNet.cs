@@ -13,7 +13,7 @@ namespace Echoa
     sealed class ShazamFind
     {
         public DateTime Time;
-        public string Title = "", Artist = "", Spotify = "", Cover = "", Key = "";
+        public string Title = "", Artist = "", Album = "", Spotify = "", Cover = "", Key = "";
         public System.Drawing.Bitmap Art;   // the flyout's copy of the cover (not saved)
 
         public string Query => (Artist + " " + Title).Trim();
@@ -119,6 +119,18 @@ namespace Echoa
                 Key = SafeKey(MiniJson.Str(track, "key")),
             };
             if (f.Title.Length == 0) return null;
+            if (MiniJson.Get(track, "sections") is List<object> sections)
+                foreach (var sec in sections)
+                {
+                    if (!(MiniJson.Get(sec, "metadata") is List<object> meta)) continue;
+                    foreach (var m in meta)
+                    {
+                        if (!string.Equals(MiniJson.Str(m, "title"), "Album", StringComparison.OrdinalIgnoreCase)) continue;
+                        string alb = Clean(MiniJson.Str(m, "text"));
+                        if (alb.Length > 0) { f.Album = alb; break; }
+                    }
+                    if (f.Album.Length > 0) break;
+                }
             string cover = MiniJson.Str(MiniJson.Get(track, "images"), "coverarthq");
             if (cover.Length == 0) cover = MiniJson.Str(MiniJson.Get(track, "images"), "coverart");
             if (cover.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) f.Cover = cover;

@@ -33,8 +33,11 @@ namespace Echoa
             T("shazam: times read Today / Yesterday / date", ShazamWhen);
             T("shazam: the same song found again within minutes is saved once", ShazamRepeat);
             UI("shazam: flyout shows the song strip even with nothing playing", ShazamStripCompact);
-            UI("shazam: strip buttons listen, open links and copy", ShazamStripClicks);
+            UI("shazam: strip buttons listen, open links and open song card", ShazamStripClicks);
             UI("shazam: turning the button off removes the strip", ShazamStripOff);
+            T("shazam: pulse animation math is smooth, staggered and bounded", ShazamPulseMath);
+            UI("shazam: pulse timer starts on listen and stops on finish or hide", ShazamPulseTimerLifecycle);
+            UI("shazam: song found card actions, fallbacks and dismiss without closing flyout", ShazamSongCard);
         }
 
         // integers only, so SongRec's reference script makes exactly the same samples
@@ -389,9 +392,141 @@ namespace Echoa
                 Click(p, Mid(p.StripPartForTest("np#yt")));
                 Click(p, Mid(p.StripPartForTest("np#sp")));
                 Check(h.Opened.SequenceEqual(new[] { h.ShazamFound.YouTubeUrl, "https://open.spotify.com/track/x" }), "links: " + string.Join(" ", h.Opened));
-                var title = p.StripPartForTest("np#title");
-                Click(p, new Point(title.X + 3, title.Y + title.Height / 2));
-                Check(h.Copied == "Band - Song", "title copies: " + h.Copied);
+                var foundR = p.StripPartForTest("np#found");
+                Check(!foundR.IsEmpty, "found area is clickable");
+                Click(p, Mid(foundR));
+                Check(p.SongCardOpenForTest, "clicking found song opens song card");
+                Click(p, Mid(p.SongCardPartForTest("song#copy")));
+                Check(h.Copied == "Band - Song" && p.SongCardCopiedForTest, "card Copy copies artist - title: " + h.Copied);
+            }
+            finally { p.Dispose(); }
+        }
+
+        static void ShazamPulseMath()
+        {
+            var s0 = ShazamPulse.Evaluate(0);
+            var sNeg = ShazamPulse.Evaluate(-3.5);
+            Check(s0.Cycle == 0f && sNeg.Cycle == 0f, "negative time clamps to 0");
+            Check(s0.Ring0.Alpha == 0f && s0.Ring0.Radius == 0f, "ring 0 starts invisible at origin");
+            Check(s0.Ring1.Progress >= 0.49f && s0.Ring1.Progress <= 0.51f && s0.Ring1.Alpha > 0.1f, "ring 1 is half a cycle ahead");
+            Check(s0.DiscScale == 1f && s0.GlyphScale == 1f, "breathe starts at 1");
+
+            var mid = ShazamPulse.Evaluate(ShazamPulse.PeriodSeconds * 0.5);
+            Check(mid.DiscScale > 1.04f && mid.DiscScale <= 1.07f, "disc breathes out at half cycle: " + mid.DiscScale);
+            Check(mid.GlyphScale > 1.06f && mid.GlyphScale <= 1.09f, "glyph breathes out at half cycle: " + mid.GlyphScale);
+
+            var wrap = ShazamPulse.Evaluate(ShazamPulse.PeriodSeconds * 3.0 + 0.35);
+            var first = ShazamPulse.Evaluate(0.35);
+            Check(Math.Abs(wrap.Cycle - first.Cycle) < 1e-4f && Math.Abs(wrap.Ring0.Alpha - first.Ring0.Alpha) < 1e-4f, "wraps cleanly across periods");
+
+            float prevR = -1f;
+            for (int i = 0; i < 20; i++)
+            {
+                var st = ShazamPulse.Evaluate(ShazamPulse.PeriodSeconds * i / 20.0);
+                Check(st.Ring0.Radius >= prevR && st.Ring0.Radius <= 1f, "ring radius expands monotonically");
+                Check(st.Ring0.Alpha >= 0f && st.Ring0.Alpha <= 1f, "ring alpha stays in [0,1]");
+                prevR = st.Ring0.Radius;
+            }
+        }
+
+        static void ShazamPulseTimerLifecycle()
+        {
+            var h = Host();
+            var p = Flyout(h);
+            try
+            {
+                Check(!p.PulseRunningForTest, "idle: pulse timer is off");
+                h.ShazamPhase = ShazamPhase.Listening;
+                p.Relayout(); Pump(30);
+                Check(p.PulseRunningForTest, "visible + listening: pulse timer runs");
+
+                // song found -> timer stops immediately
+                h.ShazamPhase = ShazamPhase.Found;
+                h.ShazamFound = new ShazamFind { Title = "Track", Artist = "Artist" };
+                p.Relayout(); Pump(30);
+                Check(!p.PulseRunningForTest, "found: pulse timer stops");
+
+                // listening -> message/error -> timer stops
+                h.ShazamPhase = ShazamPhase.Listening;
+                p.Relayout(); Pump(30);
+                Check(p.PulseRunningForTest, "listening again: pulse timer runs");
+                h.ShazamPhase = ShazamPhase.Message; h.ShazamMessage = "Couldn't find it";
+                p.Relayout(); Pump(30);
+                Check(!p.PulseRunningForTest, "message/timeout: pulse timer stops");
+
+                // listening -> flyout hides -> timer stops immediately and stays off while hidden
+                h.ShazamPhase = ShazamPhase.Listening;
+                p.Relayout(); Pump(30);
+                Check(p.PulseRunningForTest, "listening before hide");
+                p.HidePanel(); Pump(30);
+                Check(!p.PulseRunningForTest, "hide: pulse timer stops");
+                p.Relayout(); Pump(30);
+                Check(!p.PulseRunningForTest, "hidden + listening: pulse timer stays off");
+            }
+            finally { p.Dispose(); }
+        }
+
+        static void ShazamSongCard()
+        {
+            // album parsed from Shazam sections metadata when present
+            const string withAlbum = @"{""matches"":[{""id"":""1""}],""track"":{""key"":""99"",""title"":""Nightcall"",""subtitle"":""Kavinsky"",""sections"":[{""type"":""SONG"",""metadata"":[{""title"":""Album"",""text"":""OutRun""}]}]}}";
+            var parsed = ShazamClient.Parse(withAlbum);
+            Check(parsed != null && parsed.Album == "OutRun" && parsed.CopyText == "Kavinsky - Nightcall", "album & copy text parsed");
+            Check(new ShazamFind { Title = "Instrumental" }.CopyText == "Instrumental", "title-only copy text");
+
+            var h = Host();
+            var p = Flyout(h);
+            try
+            {
+                // missing art fallback paints cleanly without throwing
+                h.ShazamPhase = ShazamPhase.Found;
+                h.ShazamFound = new ShazamFind { Title = "Nightcall", Artist = "Kavinsky", Album = "OutRun", Spotify = "https://open.spotify.com/track/0U0ldCRmgCqhVvD6ksG63j" };
+                p.Relayout(); Pump(30);
+                Click(p, Mid(p.StripPartForTest("np#found")));
+                Check(p.SongCardOpenForTest && p.Visible, "card opens inside flyout without hiding it");
+                using (var bmp = new Bitmap(p.ClientSize.Width, p.ClientSize.Height))
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Theme.Bg);
+                    p.PaintAll(g);
+                }
+
+                // card actions: YouTube, Spotify, Copy
+                Click(p, Mid(p.SongCardPartForTest("song#yt")));
+                Click(p, Mid(p.SongCardPartForTest("song#sp")));
+                Check(h.Opened.SequenceEqual(new[] { h.ShazamFound.YouTubeUrl, h.ShazamFound.SpotifyUrl }), "card links open");
+                Click(p, Mid(p.SongCardPartForTest("song#copy")));
+                Check(h.Copied == "Kavinsky - Nightcall" && p.SongCardCopiedForTest, "card copy sets Copied state");
+                Check(p.SongCardOpenForTest && p.Visible, "Copy keeps card and flyout open");
+
+                // Esc closes the card without closing the flyout
+                var msg = new Message();
+                C(p, "ProcessCmdKey", new object[] { msg, Keys.Escape });
+                Check(!p.SongCardOpenForTest && p.Visible, "Esc closes card only, flyout stays visible");
+
+                // reopen and dismiss via close button
+                Click(p, Mid(p.StripPartForTest("np#found")));
+                Check(p.SongCardOpenForTest, "reopened");
+                Click(p, Mid(p.SongCardPartForTest("song#close")));
+                Check(!p.SongCardOpenForTest && p.Visible, "close x dismisses card");
+
+                // reopen and dismiss by clicking outside card
+                Click(p, Mid(p.StripPartForTest("np#found")));
+                var cardR = p.SongCardPartForTest("song#card");
+                Click(p, new Point(cardR.X + 10, Math.Min(p.ClientSize.Height - 4, cardR.Bottom + 10)));
+                Check(!p.SongCardOpenForTest && p.Visible, "click outside dismisses card");
+
+                // with cover art bitmap + HidePanel dismisses card cleanly
+                using (var art = new Bitmap(64, 64))
+                {
+                    using (var g = Graphics.FromImage(art)) g.Clear(Color.Crimson);
+                    h.ShazamFound.Art = art;
+                    Click(p, Mid(p.StripPartForTest("np#found")));
+                    using (var bmp = new Bitmap(p.ClientSize.Width, p.ClientSize.Height))
+                    using (var g = Graphics.FromImage(bmp)) { g.Clear(Theme.Bg); p.PaintAll(g); }
+                    p.HidePanel();
+                    Check(!p.SongCardOpenForTest && !p.Visible, "HidePanel closes card");
+                }
             }
             finally { p.Dispose(); }
         }
