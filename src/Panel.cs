@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -71,23 +72,32 @@ namespace Echoa
         readonly List<Group> groups = new List<Group>();
         readonly HashSet<string> peeked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly Timer anim;
+        readonly Timer closeAnim = new Timer { Interval = 8 };
+        readonly Stopwatch animClock = new Stopwatch();
+        readonly Stopwatch closeClock = new Stopwatch();
+        bool animLease, closeLease, scrollLease, foldLease;
+        float closeFromOpacity = 1f;
+        int closeFromTop;
         string hover, pressKey, focusKey;
+        bool mouseDownHeld;
+        bool pointerInList;
         bool focusVisible, anchorBottom = true;
         Drag drag;
         int scroll, contentH, viewH;
-        // smooth scrolling: the wheel moves scrollGoal, scrollAnim eases the list toward it (~60 fps)
+        // smooth momentum scrolling (~120 fps while active, 0% CPU when settled)
         float scrollPos, scrollGoal;
-        readonly Timer scrollAnim = new Timer { Interval = 15 };
+        readonly Timer scrollAnim = new Timer { Interval = 8 };
+        readonly Stopwatch scrollClock = new Stopwatch();
+        long scrollLastTicks, scrollWakeUntilMs;
         DateTime animStart;
         int animTarget, animFrom;
-        // minimal mode fold: 'expand' is how much of the other outputs shows (0 = minimal, 1 = all).
-        // It eases between the two so the list opens like an accordion and the flyout grows with it.
+        // minimal mode fold
         float expand = 1, foldFrom, foldTo;
-        readonly Timer foldAnim = new Timer { Interval = 10 };
-        readonly System.Diagnostics.Stopwatch foldClock = new System.Diagnostics.Stopwatch();
+        readonly Timer foldAnim = new Timer { Interval = 8 };
+        readonly Stopwatch foldClock = new Stopwatch();
         double foldMs;
-        bool othersExist;                                // something to unfold besides the main output
-        readonly List<Rectangle> folds = new List<Rectangle>();   // folding blocks (faded while partly shown)
+        bool othersExist;
+        readonly List<Rectangle> folds = new List<Rectangle>();
         public bool SuppressHide;
         public DateTime LastHidden = DateTime.MinValue;
 
@@ -103,18 +113,16 @@ namespace Echoa
         int FooterH => S(44);
         public int IconPx => S(20);
         public int ArtPx => S(40);
-        bool npShown;                                   // "Now playing" strip laid out this time
-        bool npCompact;                                 // the strip with only the song button (nothing playing in Windows' media)
+        bool npShown;
+        bool npCompact;
         int StripH => npCompact ? S(40) : S(54);
         int NpH => npShown ? StripH + S(6) : 0;
         int ListTop => TopPad + NpH;
         Rectangle NpRect => new Rectangle(Pad, TopPad, W - Pad * 2, StripH);
-        // the song button pulses while listening; "Copied" shows for a moment after clicking Copy
         readonly Timer pulse = new Timer { Interval = 25 };
-        readonly System.Diagnostics.Stopwatch pulseClock = new System.Diagnostics.Stopwatch();
+        readonly Stopwatch pulseClock = new Stopwatch();
         readonly Timer copiedTimer = new Timer { Interval = 1500 };
         bool copied;
-        // compact in-flyout "Song Found" card (zero focus/Deactivate issues)
         bool songCardOpen;
         Bitmap songCardArt;
         string songCardArtKey;
@@ -148,16 +156,10 @@ namespace Echoa
             fIconSmall = new Font(Theme.IconFont, 11f);
             fIconTiny = new Font(Theme.IconFont, 6.5f);
 
-            scrollAnim.Tick += (o, e) =>
-            {
-                float d = scrollGoal - scrollPos;
-                if (Math.Abs(d) < 0.6f) { scrollPos = scrollGoal; scrollAnim.Stop(); }
-                else scrollPos += d * 0.3f;
-                int y = (int)Math.Round(scrollPos);
-                if (y != scroll) { scroll = y; Relayout(); Update(); }
-            };
-            anim = new Timer { Interval = 10 };
+            scrollAnim.Tick += (o, e) => ScrollTick();
+            anim = new Timer { Interval = 8 };
             anim.Tick += (o, e) => AnimTick();
+            closeAnim.Tick += (o, e) => CloseTick();
             foldAnim.Tick += (o, e) => FoldTick();
             pulse.Tick += (o, e) =>
             {
@@ -173,6 +175,20 @@ namespace Echoa
 
             Size = new Size(W, S(200));
             var _ = Handle;   // create the window now so the first open is instant
+        }
+
+        static void SetLease(ref bool held, bool want)
+        {
+            if (want && !held) { held = true; Motion.BeginExternalAnimation(); }
+            else if (!want && held) { held = false; Motion.EndExternalAnimation(); }
+        }
+
+        void StopPanelTimers()
+        {
+            anim.Stop(); animClock.Reset(); SetLease(ref animLease, false);
+            closeAnim.Stop(); closeClock.Reset(); SetLease(ref closeLease, false);
+            scrollAnim.Stop(); SetLease(ref scrollLease, false);
+            foldAnim.Stop(); foldClock.Reset(); SetLease(ref foldLease, false);
         }
 
         protected override CreateParams CreateParams
@@ -198,14 +214,13 @@ namespace Echoa
             try
             {
                 int round = 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);   // rounded corners (Win11)
-                int dark = Theme.IsLight ? 0 : 1; Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);   // dark mode (light on Light)
+                int dark = Theme.IsLight ? 0 : 1; Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
                 int border = Theme.ColorRef(Theme.Border);
-                Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);                 // border colour
+                Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);
             }
             catch { }
         }
 
-        // the theme changed in Settings
         public void ApplyTheme()
         {
             BackColor = Theme.Bg;
@@ -233,7 +248,6 @@ namespace Echoa
             {
                 if (!DeviceShown(d, snap.DefaultId)) continue;
                 bool def = d.Id == snap.DefaultId;
-                // minimal mode: other outputs fold away (only if there is a main output to keep)
                 float f = def || !haveDefault ? 1 : expand;
                 if (f <= 0.001f) continue;
                 var apps = VisibleApps(d);
@@ -257,7 +271,6 @@ namespace Echoa
                 }
                 if (f < 1)
                 {
-                    // partly shown: the block keeps its natural layout and is revealed top-down
                     int vis = (int)Math.Round((y - gy) * f);
                     var clip = new Rectangle(0, gy, W, vis);
                     for (int i = first; i < rows.Count; i++) rows[i].Clip = clip;
@@ -317,7 +330,6 @@ namespace Echoa
             else if (!want && pulse.Enabled) { pulse.Stop(); pulseClock.Reset(); }
         }
 
-        // recompute rows and window size; keeps the edge next to the taskbar where it is
         public void Relayout()
         {
             var phase = host.ShazamPhase;
@@ -330,7 +342,7 @@ namespace Echoa
             int maxView = Math.Max(S(120), wa.Height - S(24) - ListTop - FooterH);
             viewH = Math.Min(contentH, maxView);
             scroll = Math.Max(0, Math.Min(scroll, contentH - viewH));
-            if (!scrollAnim.Enabled) scrollGoal = scrollPos = scroll;   // jumps (keyboard, reopen) don't glide
+            if (!scrollAnim.Enabled) scrollGoal = scrollPos = scroll;
             PlaceParts(ListTop - scroll);
             int h = ListTop + viewH + S(6) + FooterH;
             if (picking) h = Math.Max(h, FooterH + PickH + S(16));
@@ -339,8 +351,6 @@ namespace Echoa
             {
                 if (Visible)
                 {
-                    // one native move+resize (no copied bits), so growing upward never shows a jumped frame.
-                    // While it's still sliding open, move the slide too, so it can't end up behind the taskbar.
                     int dy = anchorBottom ? Height - h : 0, top = Top + dy;
                     if (anim.Enabled) { animFrom += dy; animTarget += dy; }
                     try { Native.SetWindowPos(Handle, IntPtr.Zero, Left, top, W, h, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOCOPYBITS | Native.SWP_NOOWNERZORDER); }
@@ -352,12 +362,16 @@ namespace Echoa
             Invalidate();
         }
 
-        // ------------------------------------------------------------ show / hide
+        // ------------------------------------------------------------ show / hide (quintic 10px slide + fade)
         public void ShowAt(Point anchor, bool keyboard)
         {
+            StopPanelTimers();
+            Motion.StopForWindow(this);
             lastAnchor = anchor;
             scroll = 0;
             hover = null;
+            pressKey = null;
+            mouseDownHeld = false;
             drag = null;
             Relayout();
             var scr = Screen.FromPoint(anchor);
@@ -372,33 +386,102 @@ namespace Echoa
             focusKey = keyboard ? rows.FirstOrDefault(r => r.K == RK.Device && r.Default)?.Key ?? rows.FirstOrDefault(r => r.K != RK.Empty)?.Key : null;
 
             animTarget = y;
-            animFrom = y + (anchorBottom ? S(14) : -S(14));
+            if (!Motion.Enabled)
+            {
+                animFrom = y;
+                Top = y;
+                Opacity = 1;
+                Show();
+                Activate();
+                Native.SetForegroundWindow(Handle);
+                SyncPulseTimer();
+                return;
+            }
+
+            animFrom = y + (anchorBottom ? S(10) : -S(10));
             Top = animFrom;
             Opacity = 0;
             Show();
             Activate();
             Native.SetForegroundWindow(Handle);
             animStart = DateTime.UtcNow;
+            animClock.Restart();
+            SetLease(ref animLease, true);
             anim.Start();
             SyncPulseTimer();
         }
 
         void AnimTick()
         {
-            double t = Math.Min(1, (DateTime.UtcNow - animStart).TotalMilliseconds / 140.0);
-            double e = 1 - Math.Pow(1 - t, 3);
+            if (!Motion.Enabled || !Visible)
+            {
+                anim.Stop(); animClock.Reset(); SetLease(ref animLease, false);
+                if (Visible) { Top = animTarget; Opacity = 1; Relayout(); }
+                return;
+            }
+            double elapsedMs = animClock.IsRunning ? animClock.Elapsed.TotalMilliseconds : (DateTime.UtcNow - animStart).TotalMilliseconds;
+            float t = Motion.Clamp01((float)(elapsedMs / 185.0));
+            float e = Motion.QuintOut(t);
             Top = (int)Math.Round(animFrom + (animTarget - animFrom) * e);
-            if (t >= 1) { anim.Stop(); Opacity = 1; Relayout(); }
-            else Opacity = e;
+            if (t >= 1f)
+            {
+                anim.Stop();
+                animClock.Reset();
+                SetLease(ref animLease, false);
+                Opacity = 1;
+                Relayout();
+            }
+            else Opacity = Math.Min(1.0, e * 1.06);
+        }
+
+        // Fast clean fade on interactive click-away / Esc when on screen; immediate hide off-screen or when SmoothUi is off.
+        void DismissInteractive()
+        {
+            if (!Visible || !Motion.Enabled || Location.X < -5000 || Opacity <= 0.15)
+            {
+                HidePanel();
+                return;
+            }
+            if (closeAnim.Enabled) return;
+            anim.Stop(); animClock.Reset(); SetLease(ref animLease, false);
+            if (Capture) Capture = false;
+            drag = null;
+            LastHidden = DateTime.UtcNow;
+            closeFromOpacity = (float)Opacity;
+            closeFromTop = Top;
+            closeClock.Restart();
+            SetLease(ref closeLease, true);
+            closeAnim.Start();
+        }
+
+        void CloseTick()
+        {
+            if (!Visible || !Motion.Enabled)
+            {
+                HidePanel();
+                return;
+            }
+            float t = Motion.Clamp01((float)(closeClock.Elapsed.TotalMilliseconds / 75.0));
+            float e = Motion.QuintOut(t);
+            if (t >= 1f)
+            {
+                HidePanel();
+                return;
+            }
+            Opacity = Math.Max(0.0, closeFromOpacity * (1f - e));
+            Top = closeFromTop + (int)Math.Round((anchorBottom ? S(4) : -S(4)) * e);
         }
 
         public void HidePanel()
         {
-            anim.Stop();
-            foldAnim.Stop();
+            StopPanelTimers();
+            Motion.StopForWindow(this);
             Opacity = 1;
             if (Capture) Capture = false;
             drag = null;
+            mouseDownHeld = false;
+            pressKey = null;
+            pointerInList = false;
             Hide();
             LastHidden = DateTime.UtcNow;
             peeked.Clear();
@@ -414,16 +497,56 @@ namespace Echoa
         {
             if (disposing)
             {
+                StopPanelTimers();
+                Motion.StopForWindow(this);
                 DisposeSongCardArt();
                 pulse.Stop(); pulse.Dispose();
                 copiedTimer.Stop(); copiedTimer.Dispose();
-                anim.Stop(); anim.Dispose();
-                scrollAnim.Stop(); scrollAnim.Dispose();
-                foldAnim.Stop(); foldAnim.Dispose();
+                anim.Dispose();
+                closeAnim.Dispose();
+                scrollAnim.Dispose();
+                foldAnim.Dispose();
                 fName.Dispose(); fCardTitle.Dispose(); fBody.Dispose(); fSmall.Dispose();
                 fNum.Dispose(); fFooter.Dispose(); fIcon.Dispose(); fIconSmall.Dispose(); fIconTiny.Dispose();
             }
             base.Dispose(disposing);
+        }
+
+        void ScrollTick()
+        {
+            if (!Motion.Enabled || !Visible)
+            {
+                scrollPos = scrollGoal;
+                scroll = (int)Math.Round(scrollPos);
+                scrollAnim.Stop();
+                SetLease(ref scrollLease, false);
+                if (Visible) { Relayout(); Update(); }
+                return;
+            }
+            long now = scrollClock.ElapsedTicks;
+            float dt = (float)((now - scrollLastTicks) / (double)Stopwatch.Frequency);
+            scrollLastTicks = now;
+            if (dt <= 0f) dt = 0.008f;
+            if (dt > 0.05f) dt = 0.05f;
+
+            float d = scrollGoal - scrollPos;
+            if (Math.Abs(d) < 0.45f)
+            {
+                scrollPos = scrollGoal;
+                if (scrollClock.ElapsedMilliseconds >= scrollWakeUntilMs)
+                {
+                    scrollAnim.Stop();
+                    SetLease(ref scrollLease, false);
+                }
+            }
+            else
+            {
+                float k = 1f - (float)Math.Exp(-18f * dt);
+                scrollPos += d * k;
+            }
+            int y = (int)Math.Round(scrollPos);
+            if (y != scroll) { scroll = y; Relayout(); Update(); }
+            else Invalidate(new Rectangle(W - S(10), ListTop, S(10), viewH));
         }
 
         // ------------------------------------------------------------ minimal mode fold
@@ -432,24 +555,38 @@ namespace Echoa
             bool on = !host.S.SimpleFlyout;
             host.SetSimpleFlyout(on);
             hover = null;
-            if (!Visible) { Relayout(); return; }
+            if (!Visible || !Motion.Enabled)
+            {
+                foldAnim.Stop(); SetLease(ref foldLease, false);
+                expand = on ? 0 : 1;
+                Relayout();
+                return;
+            }
             foldFrom = expand;
             foldTo = on ? 0 : 1;
-            foldMs = 260 * Math.Abs(foldTo - foldFrom);
-            if (foldMs < 1) { foldAnim.Stop(); Relayout(); return; }
+            foldMs = 240 * Math.Abs(foldTo - foldFrom);
+            if (foldMs < 1) { foldAnim.Stop(); SetLease(ref foldLease, false); Relayout(); return; }
             foldClock.Restart();
+            SetLease(ref foldLease, true);
             foldAnim.Start();
             FoldTick();
         }
 
         void FoldTick()
         {
+            if (!Motion.Enabled)
+            {
+                foldAnim.Stop(); SetLease(ref foldLease, false);
+                expand = foldTo;
+                Relayout();
+                return;
+            }
             double t = Math.Min(1, foldClock.Elapsed.TotalMilliseconds / foldMs);
-            double e = t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;   // ease in-out cubic
+            double e = 1 - Math.Pow(1 - t, 5);
             expand = (float)(foldFrom + (foldTo - foldFrom) * e);
-            if (t >= 1) { foldAnim.Stop(); expand = foldTo; }
+            if (t >= 1) { foldAnim.Stop(); SetLease(ref foldLease, false); expand = foldTo; }
             Relayout();
-            Update();   // paint right after the resize, in the same frame
+            Update();
             if (!foldAnim.Enabled)
             {
                 var p = PointToClient(Cursor.Position);
@@ -461,11 +598,9 @@ namespace Echoa
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            if (!SuppressHide && Visible) HidePanel();
+            if (!SuppressHide && Visible) DismissInteractive();
         }
 
-        // Alt+F4 (or any close request) only hides the flyout: this window lives as long as Echoa does.
-        // Echoa's own exit never closes it this way, so --exit and Minibar's Stop are not affected.
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             base.OnFormClosing(e);
@@ -474,7 +609,6 @@ namespace Echoa
             HidePanel();
         }
 
-        // something took the mouse mid-drag: keep the value and stop dragging
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
@@ -500,7 +634,20 @@ namespace Echoa
         const TextFormatFlags C = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
         bool Hov(string key) => hover == key;
+        bool Pressed(string key) => mouseDownHeld && pressKey == key && hover == key;
         bool HovRow(Row r) => hover != null && hover.StartsWith(r.Key + "#");
+
+        float BtnHover(string key) => Motion.Tween(this, "bh:" + key, Hov(key) ? 1f : 0f, 130f);
+        float BtnPress(string key) => Motion.Tween(this, "bp:" + key, Pressed(key) ? 1f : 0f, 80f);
+
+        void DrawIconHalo(Graphics g, Rectangle b, float rad, float hovT, float pressT)
+        {
+            if (hovT <= 0.02f && pressT <= 0.02f) return;
+            var hr = new RectangleF(b.X, b.Y + pressT * 0.8f * s, b.Width, b.Height);
+            Color baseCol = Theme.Mix(Theme.CardHi, Theme.CardHover, pressT);
+            int a = (int)Math.Round(255 * Motion.Clamp01(Math.Max(hovT, pressT)));
+            Theme.Fill(g, hr, Color.FromArgb(a, baseCol), rad);
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -520,10 +667,15 @@ namespace Echoa
 
             foreach (var gr in groups)
             {
-                if (gr.Clip.IsEmpty) { Theme.Fill(g, gr.R, gr.Default ? Theme.Card : Theme.CardSoft, S(8)); Ux.Edge(g, gr.R, S(8), s); continue; }
+                float elev = gr.Default ? 1.0f : 0.72f;
+                Color baseFill = gr.Default ? Theme.Card : Theme.CardSoft;
+                if (gr.Clip.IsEmpty)
+                {
+                    Surface.DrawCard(g, gr.R, baseFill, S(8), s, elev);
+                    continue;
+                }
                 var st = g.Save(); g.IntersectClip(gr.Clip);
-                Theme.Fill(g, gr.R, gr.Default ? Theme.Card : Theme.CardSoft, S(8));
-                Ux.Edge(g, gr.R, S(8), s);
+                Surface.DrawCard(g, gr.R, baseFill, S(8), s, elev);
                 g.Restore(st);
             }
 
@@ -540,45 +692,46 @@ namespace Echoa
                 else if (r.K == RK.App) DrawApp(g, r);
                 else TextRenderer.DrawText(g, "No apps playing", fSmall, new Rectangle(r.R.X + S(56), r.R.Y, r.R.Width - S(66), r.R.Height), Theme.Dim, L);
                 if (focusVisible && r.Key == focusKey)
-                    Theme.Stroke(g, Rectangle.Inflate(r.R, -S(1), -S(1)), Theme.Accent, S(7), Math.Max(1.5f, s * 1.5f));
+                    Surface.DrawFocusRing(g, Rectangle.Inflate(r.R, -S(2), -S(2)), S(7), s, 1f);
                 if (rs != null) g.Restore(rs);
             }
-            // folding outputs fade in/out with the reveal
+
             if (folds.Count > 0)
             {
                 int a = (int)Math.Round(255 * Math.Pow(1 - Math.Max(0, Math.Min(1, expand)), 1.6));
-                if (a > 0) using (var b = new SolidBrush(Color.FromArgb(a, Theme.Bg))) foreach (var f in folds) g.FillRectangle(b, f);
+                if (a > 0) foreach (var f in folds) g.FillRectangle(Surface.Brush(Color.FromArgb(a, Theme.Bg)), f);
             }
 
             if (contentH > viewH)
             {
-                int trackH = viewH - S(8);
-                int thumbH = Math.Max(S(24), trackH * viewH / contentH);
-                int thumbY = ListTop + S(4) + (trackH - thumbH) * scroll / Math.Max(1, contentH - viewH);
-                Theme.Fill(g, new Rectangle(W - S(5), thumbY, S(3), thumbH), Theme.Border, S(2));
+                bool scrollAwake = pointerInList || scrollAnim.Enabled || (scrollClock.IsRunning && scrollClock.ElapsedMilliseconds < scrollWakeUntilMs);
+                float scAlpha = Motion.Tween(this, "flyScrollA", scrollAwake ? 0.92f : 0.16f, scrollAwake ? 120f : 320f);
+                Surface.DrawScrollbar(g, W - S(5), ListTop + S(4), viewH - S(8), contentH, viewH, scroll, scAlpha, s);
             }
             g.Restore(state);
 
             // footer
             int fy = Height - FooterH;
-            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, 0, fy, W, fy);
+            g.DrawLine(Surface.PenOf(Theme.Border, Math.Max(1, s)), 0, fy, W, fy);
             if (!host.MicOn)
             {
                 Theme.DrawLogo(g, new RectangleF(Pad + S(10), fy + (FooterH - S(18)) / 2f, S(18), S(18)));
                 TextRenderer.DrawText(g, "Echoa", fFooter, new Rectangle(Pad + S(36), fy, S(80), FooterH), Theme.Sub, L);
             }
-            var gear = new Rectangle(W - Pad - S(36), fy + (FooterH - S(32)) / 2, S(32), S(32));
-            if (Hov("gear#")) Theme.Fill(g, gear, Theme.CardHover, S(6));
-            TextRenderer.DrawText(g, Theme.GSettings, fIconSmall, gear, Hov("gear#") ? Theme.Text : Theme.Sub, C);
+            var gear = GearRect;
+            float gh = BtnHover("gear#"), gp = BtnPress("gear#");
+            DrawIconHalo(g, gear, S(7), gh, gp);
+            var gearText = new Rectangle(gear.X, gear.Y + (int)Math.Round(gp * s), gear.Width, gear.Height);
+            TextRenderer.DrawText(g, Theme.GSettings, fIconSmall, gearText, Theme.Mix(Theme.Sub, Theme.Text, gh), C);
             if (host.MicOn) DrawMic(g);
             if (!picking && !songCardOpen && npShown && Hov("np#shz")) DrawShazamTooltip(g);
             if (picking) DrawPicker(g);
             if (songCardOpen) DrawSongCard(g);
         }
 
-        // ------------------------------------------------------------ mic area (footer): mute button, mic name (opens the picker) or live level, test
-        float micShown;   // smoothed level for the bar
-        bool picking;     // the mic picker is open
+        // ------------------------------------------------------------ mic area (footer)
+        float micShown;
+        bool picking;
         Rectangle MicBtn { get { int fy = Height - FooterH; return new Rectangle(Pad + S(2), fy + (FooterH - S(32)) / 2, S(32), S(32)); } }
         Rectangle MicTestBtn { get { var gr = GearRect; return new Rectangle(gr.X - S(8) - S(50), Height - FooterH + (FooterH - S(26)) / 2, S(50), S(26)); } }
         Rectangle MicInfo { get { var b = MicBtn; return Rectangle.FromLTRB(b.Right + S(4), b.Y, MicTestBtn.X - S(8), b.Bottom); } }
@@ -587,19 +740,25 @@ namespace Echoa
         {
             var mic = host.Mic;
             var b = MicBtn;
-            bool muted = mic != null && mic.Muted, h = Hov("mic#") && mic != null;
-            // muted = lit up in the accent colour
-            if (muted) Theme.Fill(g, b, h ? Color.FromArgb(70, Theme.Accent) : Theme.AccentSoft, S(6));
-            else if (h) Theme.Fill(g, b, Theme.CardHover, S(6));
-            Color gc = mic == null ? Theme.Dim : muted ? Theme.AccentText : h ? Theme.Text : Theme.Sub;
-            TextRenderer.DrawText(g, Theme.GMic, fIconSmall, b, gc, C);
+            bool muted = mic != null && mic.Muted;
+            float mh = mic != null ? BtnHover("mic#") : 0f, mp = mic != null ? BtnPress("mic#") : 0f;
+            var mb = new Rectangle(b.X, b.Y + (int)Math.Round(mp * s), b.Width, b.Height);
+            if (muted) Theme.Fill(g, mb, Color.FromArgb((int)Math.Round(44 + 28 * mh), Theme.Accent), S(7));
+            else DrawIconHalo(g, b, S(7), mh, mp);
+            Color gc = mic == null ? Theme.Dim : muted ? Theme.AccentText : Theme.Mix(Theme.Sub, Theme.Text, mh);
+            TextRenderer.DrawText(g, Theme.GMic, fIconSmall, mb, gc, C);
             if (muted)
                 using (var p = new Pen(Theme.AccentText, Math.Max(1.6f, s * 1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawLine(p, b.X + S(9), b.Bottom - S(9), b.Right - S(9), b.Y + S(9));
+                    g.DrawLine(p, mb.X + S(9), mb.Bottom - S(9), mb.Right - S(9), mb.Y + S(9));
 
             var info = MicInfo;
-            bool ih = (Hov("micinfo#") || picking) && mic != null;
-            if (ih) Theme.Fill(g, info, picking ? Theme.Card : Theme.CardHover, S(6));
+            bool canPick = mic != null || host.Snap.Inputs.Count > 0;
+            float ih = canPick ? Motion.Tween(this, "bh:micinfo", Hov("micinfo#") || picking ? 1f : 0f, 130f) : 0f;
+            float ip = canPick ? BtnPress("micinfo#") : 0f;
+            if (ih > 0.02f)
+                Theme.Fill(g, new RectangleF(info.X, info.Y + ip * 0.7f * s, info.Width, info.Height),
+                    Color.FromArgb((int)Math.Round(255 * ih), picking ? Theme.Card : Theme.CardHover), S(6));
+
             var inner = Rectangle.FromLTRB(info.X + S(8), info.Y, info.Right - S(24), info.Bottom);
             if (host.MicTesting && mic != null)
             {
@@ -616,22 +775,25 @@ namespace Echoa
                 }
             }
             else
-                TextRenderer.DrawText(g, mic == null ? "No microphone" : mic.Name, fSmall, inner, ih ? Theme.Text : Theme.Sub, L);
-            if (mic != null || host.Snap.Inputs.Count > 0)   // chevron: the name opens the picker
-                TextRenderer.DrawText(g, picking ? GChevDown : GChevUp, fIconTiny, Rectangle.FromLTRB(info.Right - S(22), info.Y, info.Right - S(6), info.Bottom), ih ? Theme.Sub : Theme.Dim, C);
+                TextRenderer.DrawText(g, mic == null ? "No microphone" : mic.Name, fSmall, inner, Theme.Mix(Theme.Sub, Theme.Text, ih), L);
+            if (canPick)
+                TextRenderer.DrawText(g, picking ? GChevDown : GChevUp, fIconTiny, Rectangle.FromLTRB(info.Right - S(22), info.Y, info.Right - S(6), info.Bottom), ih > 0.4f ? Theme.Sub : Theme.Dim, C);
 
             var tb = MicTestBtn;
-            bool on = host.MicTesting, th2 = Hov("mictest#") && mic != null;
-            Theme.Fill(g, tb, on ? Theme.AccentSoft : th2 ? Theme.CardHover : Theme.Chip, tb.Height / 2f);
-            TextRenderer.DrawText(g, on ? "Stop" : "Test", fSmall, tb, mic == null ? Theme.Dim : on ? Theme.AccentText : th2 ? Theme.Text : Theme.Sub, C);
+            bool on = host.MicTesting;
+            float th2 = mic != null ? BtnHover("mictest#") : 0f, tp2 = mic != null ? BtnPress("mictest#") : 0f;
+            var tbr = new RectangleF(tb.X, tb.Y + tp2 * 0.8f * s, tb.Width, tb.Height);
+            Theme.Fill(g, tbr, on ? Theme.AccentSoft : Theme.Mix(Theme.Chip, Theme.CardHover, th2), tb.Height / 2f);
+            TextRenderer.DrawText(g, on ? "Stop" : "Test", fSmall, new Rectangle(tb.X, (int)Math.Round(tbr.Y), tb.Width, tb.Height),
+                mic == null ? Theme.Dim : on ? Theme.AccentText : Theme.Mix(Theme.Sub, Theme.Text, th2), C);
         }
 
         const string GChevUp = "\uE70E", GChevDown = "\uE70D", GSettingsGlyph = "\uE713";
 
-        // ------------------------------------------------------------ mic picker: a small card above the footer, inside the flyout
+        // ------------------------------------------------------------ mic picker
         int PickRowH => S(36);
         int PickCount => Math.Max(1, host.Snap.Inputs.Count);
-        int PickH => S(6) + PickCount * PickRowH + S(9) + S(34) + S(6);   // rows, divider, "Microphone settings"
+        int PickH => S(6) + PickCount * PickRowH + S(9) + S(34) + S(6);
         Rectangle PickRect { get { int bottom = Height - FooterH - S(4); return new Rectangle(Pad, bottom - PickH, W - Pad * 2, PickH); } }
         Rectangle PickRow(int i) { var r = PickRect; return new Rectangle(r.X + S(4), r.Y + S(6) + i * PickRowH, r.Width - S(8), PickRowH); }
         Rectangle PickSettings { get { var r = PickRect; return new Rectangle(r.X + S(4), r.Bottom - S(6) - S(34), r.Width - S(8), S(34)); } }
@@ -641,49 +803,58 @@ namespace Echoa
             if (picking == open) return;
             if (open && songCardOpen) CloseSongCard(false);
             picking = open;
+            if (open) Motion.StartTween(this, "pickerIn", 0f, 1f, 175f);
             hover = null;
-            Relayout();   // grows the flyout if the list needs the room
+            Relayout();
         }
 
         void DrawPicker(Graphics g)
         {
-            var r = PickRect;
-            Theme.Fill(g, Rectangle.Inflate(r, S(3), S(3)), Theme.Shadow, S(11));   // soft shadow
-            Theme.Fill(g, r, Theme.Card, S(9));
-            Theme.Stroke(g, r, Theme.Border, S(9), Math.Max(1, s));
+            float enter = Motion.Tween(this, "pickerIn", 1f, 175f);
+            float dy = (1f - enter) * S(6);
+            var baseR = PickRect;
+            var r = new RectangleF(baseR.X, baseR.Y + dy, baseR.Width, baseR.Height);
+            Theme.Fill(g, RectangleF.Inflate(r, S(3), S(3)), Theme.Shadow, S(11));
+            Surface.DrawCard(g, r, Theme.Card, S(9), s, 1.15f, shadow: true);
+            if (Theme.Hairline.IsEmpty) Theme.Stroke(g, r, Theme.Border, S(9), Math.Max(1, s));
+
+            int yOff = (int)Math.Round(dy);
             var list = host.Snap.Inputs;
             if (list.Count == 0)
-                TextRenderer.DrawText(g, "No microphones connected", fSmall, Rectangle.FromLTRB(PickRow(0).X + S(14), PickRow(0).Y, PickRow(0).Right, PickRow(0).Bottom), Theme.Dim, L);
+            {
+                var r0 = PickRow(0); r0.Offset(0, yOff);
+                TextRenderer.DrawText(g, "No microphones connected", fSmall, Rectangle.FromLTRB(r0.X + S(14), r0.Y, r0.Right, r0.Bottom), Theme.Dim, L);
+            }
             for (int i = 0; i < list.Count; i++)
             {
                 var d = list[i];
-                var row = PickRow(i);
-                bool def = d.Id == host.Snap.DefaultInputId, h = Hov("pick#" + i);
-                if (h) Theme.Fill(g, row, Theme.CardHover, S(6));
+                var row = PickRow(i); row.Offset(0, yOff);
+                bool def = d.Id == host.Snap.DefaultInputId;
+                float rh = BtnHover("pick#" + i);
+                if (rh > 0.02f) Theme.Fill(g, row, Color.FromArgb((int)Math.Round(255 * rh), Theme.CardHover), S(6));
                 var dc = new PointF(row.X + S(14), row.Y + row.Height / 2f);
                 if (def) Theme.Disc(g, dc, S(4), Theme.Accent);
-                else using (var p = new Pen(h ? Theme.Sub : Theme.Dim, Math.Max(1, s))) g.DrawEllipse(p, dc.X - S(4), dc.Y - S(4), S(8), S(8));
+                else g.DrawEllipse(Surface.PenOf(rh > 0.5f ? Theme.Sub : Theme.Dim, Math.Max(1, s)), dc.X - S(4), dc.Y - S(4), S(8), S(8));
                 TextRenderer.DrawText(g, Theme.GMic, fIconSmall, new Rectangle(row.X + S(26), row.Y, S(24), row.Height), def ? Theme.AccentText : Theme.Sub, C);
-                TextRenderer.DrawText(g, d.Name, def ? fName : fBody, Rectangle.FromLTRB(row.X + S(56), row.Y, row.Right - (d.Muted ? S(62) : S(12)), row.Bottom), def || h ? Theme.Text : Theme.Sub, L);
+                TextRenderer.DrawText(g, d.Name, def ? fName : fBody, Rectangle.FromLTRB(row.X + S(56), row.Y, row.Right - (d.Muted ? S(62) : S(12)), row.Bottom), def || rh > 0.5f ? Theme.Text : Theme.Sub, L);
                 if (d.Muted) TextRenderer.DrawText(g, "muted", fSmall, Rectangle.FromLTRB(row.Right - S(56), row.Y, row.Right - S(10), row.Bottom), Theme.AccentText, R);
             }
-            int dy = PickSettings.Y - S(5);
-            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, r.X + S(12), dy, r.Right - S(12), dy);
-            var sr = PickSettings;
-            bool sh = Hov("pick#settings");
-            if (sh) Theme.Fill(g, sr, Theme.CardHover, S(6));
-            TextRenderer.DrawText(g, GSettingsGlyph, fIconTiny, new Rectangle(sr.X + S(26), sr.Y, S(24), sr.Height), sh ? Theme.Text : Theme.Dim, C);
-            TextRenderer.DrawText(g, "Microphone settings", fSmall, Rectangle.FromLTRB(sr.X + S(56), sr.Y, sr.Right - S(10), sr.Bottom), sh ? Theme.Text : Theme.Sub, L);
+            var sr = PickSettings; sr.Offset(0, yOff);
+            int divY = sr.Y - S(5);
+            g.DrawLine(Surface.PenOf(Theme.Border, Math.Max(1, s)), baseR.X + S(12), divY, baseR.Right - S(12), divY);
+            float sh = BtnHover("pick#settings");
+            if (sh > 0.02f) Theme.Fill(g, sr, Color.FromArgb((int)Math.Round(255 * sh), Theme.CardHover), S(6));
+            TextRenderer.DrawText(g, GSettingsGlyph, fIconTiny, new Rectangle(sr.X + S(26), sr.Y, S(24), sr.Height), sh > 0.5f ? Theme.Text : Theme.Dim, C);
+            TextRenderer.DrawText(g, "Microphone settings", fSmall, Rectangle.FromLTRB(sr.X + S(56), sr.Y, sr.Right - S(10), sr.Bottom), sh > 0.5f ? Theme.Text : Theme.Sub, L);
         }
 
-        // called ~30 times a second while a mic test runs
         public void MicTick()
         {
             if (!Visible) return;
             float p = host.MicTesting ? host.MicLevel : 0;
             double db = 20 * Math.Log10(Math.Max(p, 1e-5));
-            float v = (float)Math.Max(0, Math.Min(1, (db + 54) / 54));   // -54 dB .. 0 dB
-            micShown = v > micShown ? v : Math.Max(v, micShown - 0.035f);  // quick rise, gentle fall
+            float v = (float)Math.Max(0, Math.Min(1, (db + 54) / 54));
+            micShown = v > micShown ? v : Math.Max(v, micShown - 0.035f);
             Invalidate(new Rectangle(0, Height - FooterH, W, FooterH));
         }
 
@@ -693,13 +864,21 @@ namespace Echoa
         {
             var d = r.D;
             bool rowHov = HovRow(r);
-            if (!r.Default && rowHov && drag == null)
-                Theme.Fill(g, r.R, r.Open ? Theme.CardHover : Theme.CardSoft, S(8));
+            float rowHovT = Motion.Tween(this, r.Key + ":rh", !r.Default && rowHov && drag == null ? 1f : 0f, 130f);
+            if (!r.Default && !r.Open && rowHovT > 0.02f)
+            {
+                var hr = r.R;
+                Surface.DrawCard(g, hr, Color.FromArgb((int)Math.Round(255 * rowHovT), Theme.CardSoft), S(8), s, 0.7f * rowHovT);
+            }
+            else if (!r.Default && r.Open && rowHovT > 0.02f)
+            {
+                Theme.Fill(g, r.R, Color.FromArgb((int)Math.Round(120 * rowHovT), Theme.CardHover), S(8));
+            }
 
             // default dot
             var dc = new PointF(r.R.X + S(14), r.R.Y + S(19));
             if (r.Default) Theme.Disc(g, dc, S(4), Theme.Accent);
-            else using (var p = new Pen(rowHov ? Theme.Sub : Theme.Dim, Math.Max(1, s))) g.DrawEllipse(p, dc.X - S(4), dc.Y - S(4), S(8), S(8));
+            else g.DrawEllipse(Surface.PenOf(rowHov ? Theme.Sub : Theme.Dim, Math.Max(1, s)), dc.X - S(4), dc.Y - S(4), S(8), S(8));
 
             // device glyph (+ Bluetooth badge)
             TextRenderer.DrawText(g, Theme.DeviceGlyph(d.FormFactor), fIcon, r.Icon, r.Default ? Theme.Text : Theme.Sub, C);
@@ -724,42 +903,44 @@ namespace Echoa
             // apps chip (peek without switching)
             if (!r.Chip.IsEmpty)
             {
-                bool ch = Hov(r.Key + "#chip");
-                Theme.Fill(g, r.Chip, r.Open ? Theme.AccentSoft : ch ? Theme.CardHover : Theme.Chip, r.Chip.Height / 2f);
-                TextRenderer.DrawText(g, ChipText(r.AppCount), fSmall, r.Chip, r.Open ? Theme.AccentText : ch ? Theme.Text : Theme.Sub, C);
+                float ch = BtnHover(r.Key + "#chip"), cp = BtnPress(r.Key + "#chip");
+                var cr = new RectangleF(r.Chip.X, r.Chip.Y + cp * 0.8f * s, r.Chip.Width, r.Chip.Height);
+                Theme.Fill(g, cr, r.Open ? Theme.AccentSoft : Theme.Mix(Theme.Chip, Theme.CardHover, ch), r.Chip.Height / 2f);
+                TextRenderer.DrawText(g, ChipText(r.AppCount), fSmall, new Rectangle(r.Chip.X, (int)Math.Round(cr.Y), r.Chip.Width, r.Chip.Height),
+                    r.Open ? Theme.AccentText : Theme.Mix(Theme.Sub, Theme.Text, ch), C);
             }
 
             // mute + slider + number
-            bool mh = Hov(r.Key + "#mute");
-            if (mh) Theme.Fill(g, r.Mute, Theme.CardHover, S(5));
-            TextRenderer.DrawText(g, Theme.VolumeGlyph(d.Vol, d.Muted), fIconSmall, r.Mute, d.Muted ? Theme.Dim : mh ? Theme.Text : Theme.Sub, C);
+            float mh = BtnHover(r.Key + "#mute"), mp = BtnPress(r.Key + "#mute");
+            DrawIconHalo(g, r.Mute, S(6), mh, mp);
+            var muteR = new Rectangle(r.Mute.X, r.Mute.Y + (int)Math.Round(mp * 0.8f * s), r.Mute.Width, r.Mute.Height);
+            TextRenderer.DrawText(g, Theme.VolumeGlyph(d.Vol, d.Muted), fIconSmall, muteR, d.Muted ? Theme.Dim : Theme.Mix(Theme.Sub, Theme.Text, mh), C);
+
             float cap = host.CapOf(d.Id);
             if (cap < 1f)
             {
                 var t = TrackOf(r.Zone);
                 float cx = t.X + t.Width * cap;
-                using (var p = new Pen(Theme.Sub, Math.Max(1.5f, s * 1.5f))) g.DrawLine(p, cx, t.Y - S(5), cx, t.Bottom + S(5));
+                g.DrawLine(Surface.PenOf(Theme.Sub, Math.Max(1.5f, s * 1.5f)), cx, t.Y - S(5), cx, t.Bottom + S(5));
             }
-            DrawSlider(g, r.Zone, d.Vol, d.Muted, Hov(r.Key + "#slider"), drag != null && drag.Key == r.Key);
+            DrawSlider(g, r.Key, r.Zone, d.Vol, d.Muted, Hov(r.Key + "#slider"), drag != null && drag.Key == r.Key);
             TextRenderer.DrawText(g, Pct(d.Vol), fNum, r.Num, d.Muted ? Theme.Dim : Theme.Sub, R);
         }
 
-        // the minimal mode arrow: points down when the other outputs are folded away, turns to point up as they open
         void DrawFold(Graphics g, Row r)
         {
             var b = r.Fold;
-            bool h = Hov(r.Key + "#fold");
-            if (h) Theme.Fill(g, b, Theme.CardHover, S(6));
-            float cx = b.X + b.Width / 2f, cy = b.Y + b.Height / 2f, a = S(4.5f), hh = S(2.4f);
+            float h = BtnHover(r.Key + "#fold"), p = BtnPress(r.Key + "#fold");
+            DrawIconHalo(g, b, S(6), h, p);
+            float cx = b.X + b.Width / 2f, cy = b.Y + b.Height / 2f + p * 0.8f * s, a = S(4.5f), hh = S(2.4f);
             var st = g.Save();
             g.TranslateTransform(cx, cy);
             g.RotateTransform(180f * Math.Max(0, Math.Min(1, expand)));
-            using (var p = new Pen(h ? Theme.Text : Theme.Sub, Math.Max(1.5f, s * 1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                g.DrawLines(p, new[] { new PointF(-a, -hh), new PointF(0, hh), new PointF(a, -hh) });
+            using (var pen = new Pen(Theme.Mix(Theme.Sub, Theme.Text, h), Math.Max(1.5f, s * 1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                g.DrawLines(pen, new[] { new PointF(-a, -hh), new PointF(0, hh), new PointF(a, -hh) });
             g.Restore(st);
         }
 
-        // what the strip shows and where its buttons sit, right to left (drawing and clicks use the same list)
         List<KeyValuePair<string, Rectangle>> NpLayout(out Rectangle info, out Rectangle art)
         {
             var nr = NpRect;
@@ -796,7 +977,6 @@ namespace Echoa
             return list;
         }
 
-        // for the tests: where a strip part is (Empty = not shown), and whether the strip is there at all
         internal Rectangle StripPartForTest(string key)
         {
             if (!npShown) return Rectangle.Empty;
@@ -815,6 +995,7 @@ namespace Echoa
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.DrawImage(art, gr);
                 g.Restore(st);
+                Ux.Edge(g, gr, S(6), s);
                 return;
             }
             Theme.Fill(g, gr, Theme.AccentSoft, S(6));
@@ -822,9 +1003,9 @@ namespace Echoa
             else TextRenderer.DrawText(g, Theme.GMusic, fIconSmall, gr, Theme.AccentText, C);
         }
 
-        void DrawShazamButton(Graphics g, Rectangle b, bool hot)
+        void DrawShazamButton(Graphics g, Rectangle b, float hotT, float pressT)
         {
-            var c = new PointF(b.X + b.Width / 2f, b.Y + b.Height / 2f);
+            var c = new PointF(b.X + b.Width / 2f, b.Y + b.Height / 2f + pressT * 0.8f * s);
             float baseIcon = S(18);
             if (host.ShazamPhase == ShazamPhase.Listening)
             {
@@ -841,11 +1022,9 @@ namespace Echoa
                         int fillA = (int)Math.Round((Theme.IsLight ? 52 : 42) * ring.Alpha);
                         int strokeA = (int)Math.Round((Theme.IsLight ? 165 : 150) * ring.Alpha);
                         if (fillA > 1)
-                            using (var br = new SolidBrush(Color.FromArgb(fillA, Theme.Accent)))
-                                g.FillEllipse(br, c.X - rr, c.Y - rr, rr * 2f, rr * 2f);
+                            g.FillEllipse(Surface.Brush(Color.FromArgb(fillA, Theme.Accent)), c.X - rr, c.Y - rr, rr * 2f, rr * 2f);
                         if (strokeA > 1)
-                            using (var pen = new Pen(Color.FromArgb(strokeA, Theme.Accent), Math.Max(1.3f, s * 1.5f)))
-                                g.DrawEllipse(pen, c.X - rr, c.Y - rr, rr * 2f, rr * 2f);
+                            g.DrawEllipse(Surface.PenOf(Color.FromArgb(strokeA, Theme.Accent), Math.Max(1.3f, s * 1.5f)), c.X - rr, c.Y - rr, rr * 2f, rr * 2f);
                     }
                     float discR = S(11.5f) * st.DiscScale;
                     Theme.Disc(g, c, discR, Theme.Accent);
@@ -855,30 +1034,29 @@ namespace Echoa
                 finally { g.Restore(gs); }
                 return;
             }
-            if (hot) Theme.Fill(g, b, Theme.CardHover, S(6));
-            Icons.Shazam(g, new RectangleF(c.X - baseIcon / 2f, c.Y - baseIcon / 2f, baseIcon, baseIcon), hot ? Theme.Text : Theme.Sub);
+            DrawIconHalo(g, b, S(16), hotT, pressT);
+            Icons.Shazam(g, new RectangleF(c.X - baseIcon / 2f, c.Y - baseIcon / 2f, baseIcon, baseIcon), Theme.Mix(Theme.Sub, Theme.Text, hotT));
         }
 
         void DrawNowPlaying(Graphics g)
         {
             var np = host.ShowNowPlaying ? host.Media : null;
             var nr = NpRect;
-            Theme.Fill(g, nr, Theme.CardSoft, S(8));
-            Ux.Edge(g, nr, S(8), s);
+            Surface.DrawCard(g, nr, Theme.CardSoft, S(8), s, 0.85f);
             var buttons = NpLayout(out var info, out var art);
             var phase = host.ShazamPhase;
             var found = phase == ShazamPhase.Found ? host.ShazamFound : null;
             string message = phase == ShazamPhase.Listening ? "Listening..." : phase == ShazamPhase.Message ? host.ShazamMessage ?? "" : null;
             if (found != null)
             {
-                bool fh = Hov("np#found");
-                if (fh)
+                float fh = BtnHover("np#found");
+                if (fh > 0.02f)
                 {
                     var fRect = buttons.FirstOrDefault(kv => kv.Key == "np#found").Value;
-                    if (!fRect.IsEmpty) Theme.Fill(g, fRect, Theme.CardHover, S(6));
+                    if (!fRect.IsEmpty) Theme.Fill(g, fRect, Color.FromArgb((int)Math.Round(200 * fh), Theme.CardHover), S(6));
                 }
                 DrawArt(g, art, found.Art, true);
-                TextRenderer.DrawText(g, found.Title, fName, new Rectangle(info.X, nr.Y + S(7), info.Width, S(22)), fh ? Theme.AccentText : Theme.Text, L);
+                TextRenderer.DrawText(g, found.Title, fName, new Rectangle(info.X, nr.Y + S(7), info.Width, S(22)), fh > 0.5f ? Theme.AccentText : Theme.Text, L);
                 string line2 = found.Artist;
                 if (line2.Length > 0)
                     TextRenderer.DrawText(g, line2, fSmall, new Rectangle(info.X, nr.Y + S(28), info.Width, S(18)), Theme.Sub, L);
@@ -900,21 +1078,23 @@ namespace Echoa
             foreach (var kv in buttons)
             {
                 var b = kv.Value;
-                bool h = Hov(kv.Key);
+                float h = BtnHover(kv.Key), p = BtnPress(kv.Key);
                 switch (kv.Key)
                 {
-                    case "np#shz": DrawShazamButton(g, b, h); break;
+                    case "np#shz": DrawShazamButton(g, b, h, p); break;
                     case "np#yt":
                     case "np#sp":
-                        Theme.Fill(g, b, h ? Theme.CardHover : Theme.Chip, S(6));
-                        TextRenderer.DrawText(g, kv.Key == "np#yt" ? "YouTube" : "Spotify", fSmall, b, h ? Theme.Text : Theme.Sub, C);
+                        var cr = new RectangleF(b.X, b.Y + p * 0.8f * s, b.Width, b.Height);
+                        Theme.Fill(g, cr, Theme.Mix(Theme.Chip, Theme.CardHover, h), S(6));
+                        TextRenderer.DrawText(g, kv.Key == "np#yt" ? "YouTube" : "Spotify", fSmall, new Rectangle(b.X, (int)Math.Round(cr.Y), b.Width, b.Height), Theme.Mix(Theme.Sub, Theme.Text, h), C);
                         break;
                     case "np#prev":
                     case "np#play":
                     case "np#next":
-                        if (h) Theme.Fill(g, b, Theme.CardHover, S(6));
+                        DrawIconHalo(g, b, b.Width / 2f, h, p);
                         string glyph = kv.Key == "np#prev" ? Theme.GPrev : kv.Key == "np#next" ? Theme.GNext : np != null && np.Playing ? Theme.GPause : Theme.GPlay;
-                        TextRenderer.DrawText(g, glyph, kv.Key == "np#play" ? fIcon : fIconSmall, b, h ? Theme.Text : Theme.Sub, C);
+                        var br = new Rectangle(b.X, b.Y + (int)Math.Round(p * 0.8f * s), b.Width, b.Height);
+                        TextRenderer.DrawText(g, glyph, kv.Key == "np#play" ? fIcon : fIconSmall, br, Theme.Mix(Theme.Sub, Theme.Text, h), C);
                         break;
                 }
             }
@@ -936,8 +1116,8 @@ namespace Echoa
             int ty = Math.Min(Height - FooterH - th - S(4), btn.Bottom + S(4));
             var r = new Rectangle(tx, ty, tw, th);
             Theme.Fill(g, Rectangle.Inflate(r, S(2), S(2)), Theme.Shadow, S(8));
-            Theme.Fill(g, r, Theme.MenuBack, S(6));
-            Theme.Stroke(g, r, Theme.Border, S(6), Math.Max(1f, s));
+            Surface.DrawCard(g, r, Theme.MenuBack, S(6), s, 1.0f);
+            if (Theme.Hairline.IsEmpty) Theme.Stroke(g, r, Theme.Border, S(6), Math.Max(1f, s));
             TextRenderer.DrawText(g, label, fSmall, r, Theme.Text, C);
         }
 
@@ -984,6 +1164,7 @@ namespace Echoa
             copied = false;
             copiedTimer.Stop();
             hover = null;
+            Motion.StartTween(this, "songCardIn", 0f, 1f, 180f);
             Relayout();
         }
 
@@ -1020,31 +1201,33 @@ namespace Echoa
             if (found == null) return;
             try
             {
-                // dimmed scrim over flyout content behind the card
-                using (var scrim = new SolidBrush(Color.FromArgb(Theme.IsLight ? 90 : 145, 0, 0, 0)))
-                    g.FillRectangle(scrim, 0, 0, W, Height);
+                float enter = Motion.Tween(this, "songCardIn", 1f, 180f);
+                int scrimA = (int)Math.Round((Theme.IsLight ? 84 : 148) * enter);
+                if (scrimA > 0)
+                    g.FillRectangle(Surface.Brush(Color.FromArgb(scrimA, 14, 12, 10)), 0, 0, W, Height);
 
+                int yOff = (int)Math.Round((1f - enter) * S(8));
                 var r = SongCardRect;
-                Theme.Fill(g, Rectangle.Inflate(r, S(3), S(3)), Theme.Shadow, S(14));
-                Theme.Fill(g, r, Theme.Card, S(12));
-                Theme.Stroke(g, r, Theme.Border, S(12), Math.Max(1f, s));
+                r.Offset(0, yOff);
 
-                // header: mini Shazam mark + "Song found" + close button
+                Theme.Fill(g, Rectangle.Inflate(r, S(3), S(3)), Theme.Shadow, S(14));
+                Surface.DrawCard(g, r, Theme.Card, S(12), s, 1.25f, shadow: true);
+                if (Theme.Hairline.IsEmpty) Theme.Stroke(g, r, Theme.Border, S(12), Math.Max(1f, s));
+
                 int pad = S(14);
                 Icons.Shazam(g, new RectangleF(r.X + pad, r.Y + S(14), S(14), S(14)), Theme.AccentText);
                 TextRenderer.DrawText(g, "Song found", fSmall, new Rectangle(r.X + pad + S(19), r.Y + S(11), r.Width - pad * 2 - S(50), S(20)), Theme.AccentText, L);
 
-                var closeR = SongCardCloseRect;
-                bool ch = Hov("song#close");
-                if (ch) Theme.Fill(g, closeR, Theme.CardHover, S(6));
-                float cx = closeR.X + closeR.Width / 2f, cy = closeR.Y + closeR.Height / 2f, cr = S(4.2f);
-                using (var pen = new Pen(ch ? Theme.Text : Theme.Sub, Math.Max(1.5f, s * 1.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                var closeR = SongCardCloseRect; closeR.Offset(0, yOff);
+                float ch = BtnHover("song#close"), cp = BtnPress("song#close");
+                DrawIconHalo(g, closeR, closeR.Width / 2f, ch, cp);
+                float cx = closeR.X + closeR.Width / 2f, cy = closeR.Y + closeR.Height / 2f + cp * 0.7f * s, cr = S(4.2f);
+                using (var pen = new Pen(Theme.Mix(Theme.Sub, Theme.Text, ch), Math.Max(1.5f, s * 1.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 {
                     g.DrawLine(pen, cx - cr, cy - cr, cx + cr, cy + cr);
                     g.DrawLine(pen, cx + cr, cy - cr, cx - cr, cy + cr);
                 }
 
-                // cover art (or crisp vector Shazam badge fallback)
                 var artR = new Rectangle(r.X + pad, r.Y + S(40), SongCardArtPx, SongCardArtPx);
                 var cov = SongCardCover(found);
                 if (cov != null)
@@ -1066,7 +1249,6 @@ namespace Echoa
                     Icons.Shazam(g, RectangleF.Inflate(artR, -S(18), -S(18)), Theme.AccentText);
                 }
 
-                // bold title (up to 2 lines), muted artist, optional album
                 int tx = artR.Right + S(12), tw = Math.Max(10, r.Right - pad - tx);
                 const TextFormatFlags titleFlags = TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
                 int singleLineH = TextRenderer.MeasureText(g, "Ag", fCardTitle, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height;
@@ -1087,7 +1269,6 @@ namespace Echoa
                 if (hasAlbum)
                     TextRenderer.DrawText(g, found.Album, fSmall, new Rectangle(tx, ty, tw, albumH), Theme.Dim, L);
 
-                // action buttons: YouTube, Spotify, Copy
                 var acts = new[]
                 {
                     new { Key = "song#yt", Label = "YouTube", Accent = false },
@@ -1096,13 +1277,19 @@ namespace Echoa
                 };
                 for (int i = 0; i < acts.Length; i++)
                 {
-                    var br = SongCardBtn(i);
-                    bool h = Hov(acts[i].Key);
-                    Color bg = acts[i].Accent ? Theme.AccentSoft : h ? Theme.CardHover : Theme.Chip;
-                    Color fg = acts[i].Accent ? Theme.AccentText : h ? Theme.Text : Theme.Sub;
-                    Theme.Fill(g, br, bg, S(8));
-                    Ux.Edge(g, br, S(8), s);
-                    TextRenderer.DrawText(g, acts[i].Label, fSmall, br, fg, C);
+                    var br = SongCardBtn(i); br.Offset(0, yOff);
+                    float bh = BtnHover(acts[i].Key), bp = BtnPress(acts[i].Key);
+                    var bRect = new RectangleF(br.X, br.Y + bp * 0.9f * s, br.Width, br.Height);
+                    if (acts[i].Accent)
+                    {
+                        Surface.DrawAccentFill(g, bRect, Theme.Accent, S(8), s, bh, bp);
+                        TextRenderer.DrawText(g, acts[i].Label, fSmall, new Rectangle(br.X, (int)Math.Round(bRect.Y), br.Width, br.Height), Theme.Ink, C);
+                    }
+                    else
+                    {
+                        Surface.DrawCard(g, bRect, Theme.Mix(Theme.Chip, Theme.CardHover, bh), S(8), s, 0.85f);
+                        TextRenderer.DrawText(g, acts[i].Label, fSmall, new Rectangle(br.X, (int)Math.Round(bRect.Y), br.Width, br.Height), Theme.Mix(Theme.Sub, Theme.Text, bh), C);
+                    }
                 }
             }
             catch (Exception ex) { Log.Crash(ex); }
@@ -1121,24 +1308,25 @@ namespace Echoa
         void DrawApp(Graphics g, Row r)
         {
             var a = r.A;
-            bool ih = Hov(r.Key + "#icon");
-            if (ih) Theme.Fill(g, Rectangle.Inflate(r.Icon, S(5), S(5)), Theme.CardHover, S(5));
+            float ih = BtnHover(r.Key + "#icon"), ip = BtnPress(r.Key + "#icon");
+            DrawIconHalo(g, Rectangle.Inflate(r.Icon, S(5), S(5)), S(6), ih, ip);
+            var iconR = new Rectangle(r.Icon.X, r.Icon.Y + (int)Math.Round(ip * 0.7f * s), r.Icon.Width, r.Icon.Height);
             if (a.Icon != null)
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                if (a.Muted) g.DrawImage(a.Icon, r.Icon, 0, 0, a.Icon.Width, a.Icon.Height, GraphicsUnit.Pixel, Faded);
-                else g.DrawImage(a.Icon, r.Icon);
+                if (a.Muted) g.DrawImage(a.Icon, iconR, 0, 0, a.Icon.Width, a.Icon.Height, GraphicsUnit.Pixel, Faded);
+                else g.DrawImage(a.Icon, iconR);
             }
-            else TextRenderer.DrawText(g, a.System ? Theme.GSystem : Theme.GApp, fIconSmall, Rectangle.Inflate(r.Icon, S(2), S(2)), a.Muted ? Theme.Dim : Theme.Sub, C);
+            else TextRenderer.DrawText(g, a.System ? Theme.GSystem : Theme.GApp, fIconSmall, Rectangle.Inflate(iconR, S(2), S(2)), a.Muted ? Theme.Dim : Theme.Sub, C);
             if (a.Muted)
             {
-                var mc = new PointF(r.Icon.Right - S(1), r.Icon.Bottom - S(1));
+                var mc = new PointF(iconR.Right - S(1), iconR.Bottom - S(1));
                 Theme.Disc(g, mc, S(6), Theme.Card);
                 TextRenderer.DrawText(g, Theme.GMute, fIconTiny, new Rectangle((int)mc.X - S(6), (int)mc.Y - S(6), S(12), S(12)), Theme.Sub, C);
             }
             var nameR = Rectangle.FromLTRB(r.R.X + S(84), r.R.Y, r.Zone.X - S(4), r.R.Bottom);
             TextRenderer.DrawText(g, a.Name, fBody, nameR, a.Muted ? Theme.Dim : a.Active ? Theme.Text : Theme.Sub, L);
-            DrawSlider(g, r.Zone, a.Vol, a.Muted, Hov(r.Key + "#slider"), drag != null && drag.Key == r.Key);
+            DrawSlider(g, r.Key, r.Zone, a.Vol, a.Muted, Hov(r.Key + "#slider"), drag != null && drag.Key == r.Key);
             TextRenderer.DrawText(g, Pct(a.Vol), fNum, r.Num, a.Muted ? Theme.Dim : Theme.Sub, R);
         }
 
@@ -1148,17 +1336,12 @@ namespace Echoa
             return new RectangleF(zone.X + S(10), zone.Y + zone.Height / 2f - th / 2, Math.Max(1, zone.Width - S(20)), th);
         }
 
-        void DrawSlider(Graphics g, Rectangle zone, float v, bool muted, bool hot, bool pressed)
+        void DrawSlider(Graphics g, string key, Rectangle zone, float v, bool muted, bool hot, bool pressed)
         {
-            var t = TrackOf(zone);
-            v = Math.Max(0, Math.Min(1, v));
-            Theme.Fill(g, t, Theme.Track, t.Height / 2);
-            float x = t.X + t.Width * v;
-            if (x - t.X >= 1) Theme.Fill(g, new RectangleF(t.X, t.Y, x - t.X, t.Height), muted ? Theme.Dim : Theme.Accent, t.Height / 2);
-            var c = new PointF(x, t.Y + t.Height / 2);
-            Theme.Disc(g, c, S(9.5f), Theme.ThumbEdge);
-            Theme.Disc(g, c, S(8.5f), Theme.ThumbOuter);
-            Theme.Disc(g, c, pressed ? S(4.5f) : hot ? S(6.5f) : S(5.5f), muted ? Theme.Sub : hot && !pressed ? Theme.AccentHover : Theme.Accent);
+            float hovT = Motion.Spring(this, key + ":sh", hot || pressed ? 1f : 0f, 34f);
+            float pressT = Motion.Tween(this, key + ":sp", pressed ? 1f : 0f, 80f);
+            float muteT = Motion.Tween(this, key + ":sm", muted ? 1f : 0f, 130f);
+            Surface.DrawVolumeSlider(g, TrackOf(zone), v, true, hovT, pressT, muteT, s);
         }
 
         // ------------------------------------------------------------ hit testing
@@ -1199,7 +1382,7 @@ namespace Echoa
                 }
             }
             if (p.Y < ListTop || p.Y >= ListTop + viewH) return null;
-            if (foldAnim.Enabled) return null;   // no clicks on rows while they slide
+            if (foldAnim.Enabled) return null;
             foreach (var r in rows)
             {
                 if (!r.R.Contains(p)) continue;
@@ -1236,6 +1419,8 @@ namespace Echoa
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            bool inList = !picking && !songCardOpen && e.Y >= ListTop && e.Y < ListTop + viewH;
+            if (inList != pointerInList) { pointerInList = inList; if (contentH > viewH) Invalidate(); }
             if (drag != null) { ApplyDrag(e.X, false); return; }
             string k = HitKey(e.Location, out var row);
             if (k != hover) { hover = k; Invalidate(); }
@@ -1245,7 +1430,8 @@ namespace Echoa
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (hover != null && drag == null) { hover = null; Invalidate(); }
+            pointerInList = false;
+            if ((hover != null || mouseDownHeld) && drag == null) { hover = null; mouseDownHeld = false; Invalidate(); }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -1254,18 +1440,22 @@ namespace Echoa
             focusVisible = false;
             string k = HitKey(e.Location, out var row);
             pressKey = k;
+            if (e.Button == MouseButtons.Left) mouseDownHeld = true;
             if (e.Button == MouseButtons.Left && k != null && k.EndsWith("#slider") && row != null)
             {
                 drag = new Drag { Dev = row.D.Id, App = row.A?.Key, Track = TrackOf(row.Zone), Key = row.Key };
                 focusKey = row.Key;
                 Capture = true;
                 ApplyDrag(e.X, false);
+                return;
             }
+            if (k != null) Invalidate();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            mouseDownHeld = false;
             if (drag != null)
             {
                 ApplyDrag(e.X, true);
@@ -1276,7 +1466,7 @@ namespace Echoa
                 return;
             }
             string k = HitKey(e.Location, out var row);
-            if (k == null || k != pressKey) return;
+            if (k == null || k != pressKey) { Invalidate(); return; }
             if (e.Button == MouseButtons.Right)
             {
                 if (k.StartsWith("mic") || k.StartsWith("pick") || k.StartsWith("song#")) return;
@@ -1287,8 +1477,8 @@ namespace Echoa
             if (e.Button != MouseButtons.Left) return;
             var hit = host.ShazamPhase == ShazamPhase.Found ? host.ShazamFound : null;
             if (k == "song#out" || k == "song#close") { CloseSongCard(true); return; }
-            if (k == "song#yt") { if (hit != null) try { host.OpenLink(hit.YouTubeUrl); } catch (Exception ex) { Log.Crash(ex); } return; }
-            if (k == "song#sp") { if (hit != null) try { host.OpenLink(hit.SpotifyUrl); } catch (Exception ex) { Log.Crash(ex); } return; }
+            if (k == "song#yt") { if (hit != null) try { host.OpenLink(hit.YouTubeUrl); } catch (Exception ex) { Log.Crash(ex); } Invalidate(); return; }
+            if (k == "song#sp") { if (hit != null) try { host.OpenLink(hit.SpotifyUrl); } catch (Exception ex) { Log.Crash(ex); } Invalidate(); return; }
             if (k == "song#copy")
             {
                 if (hit != null)
@@ -1310,12 +1500,12 @@ namespace Echoa
             if (k == "micinfo#") { OpenPicker(!picking); return; }
             if (k == "mic#") { host.MicMute(); Invalidate(); return; }
             if (k == "mictest#") { if (host.Mic != null) { micShown = 0; host.MicTest(!host.MicTesting); } Invalidate(); return; }
-            if (k == "np#prev") { host.MediaCommand(2); return; }
+            if (k == "np#prev") { host.MediaCommand(2); Invalidate(); return; }
             if (k == "np#play") { host.MediaCommand(0); if (host.Media != null) host.Media.Playing = !host.Media.Playing; Invalidate(); return; }
-            if (k == "np#next") { host.MediaCommand(1); return; }
+            if (k == "np#next") { host.MediaCommand(1); Invalidate(); return; }
             if (k == "np#shz") { host.ShazamClick(); Invalidate(); return; }
-            if (k == "np#yt") { if (hit != null) try { host.OpenLink(hit.YouTubeUrl); } catch (Exception ex) { Log.Crash(ex); } return; }
-            if (k == "np#sp") { if (hit != null) try { host.OpenLink(hit.SpotifyUrl); } catch (Exception ex) { Log.Crash(ex); } return; }
+            if (k == "np#yt") { if (hit != null) try { host.OpenLink(hit.YouTubeUrl); } catch (Exception ex) { Log.Crash(ex); } Invalidate(); return; }
+            if (k == "np#sp") { if (hit != null) try { host.OpenLink(hit.SpotifyUrl); } catch (Exception ex) { Log.Crash(ex); } Invalidate(); return; }
             if (k == "np#found") { OpenSongCard(); return; }
             if (row == null) return;
             if (k.EndsWith("#mute")) host.DeviceMute(row.D.Id, !row.D.Muted);
@@ -1368,9 +1558,24 @@ namespace Echoa
             }
             if (contentH > viewH)
             {
-                // the real delta, so a touchpad scrolls by the pixel
                 scrollGoal = Math.Max(0, Math.Min(contentH - viewH, scrollGoal - e.Delta * S(40) / 120f));
-                if (!scrollAnim.Enabled) { scrollPos = scroll; scrollAnim.Start(); }
+                if (!Motion.Enabled || !Visible)
+                {
+                    scrollPos = scrollGoal;
+                    int ny = (int)Math.Round(scrollPos);
+                    if (ny != scroll) { scroll = ny; Relayout(); Update(); }
+                    return;
+                }
+                if (!scrollClock.IsRunning) scrollClock.Start();
+                scrollWakeUntilMs = scrollClock.ElapsedMilliseconds + 900;
+                if (!scrollAnim.Enabled)
+                {
+                    scrollPos = scroll;
+                    scrollLastTicks = scrollClock.ElapsedTicks;
+                    SetLease(ref scrollLease, true);
+                    scrollAnim.Start();
+                }
+                Invalidate();
             }
         }
 
@@ -1404,7 +1609,7 @@ namespace Echoa
             }
             switch (k)
             {
-                case Keys.Escape: HidePanel(); return true;
+                case Keys.Escape: DismissInteractive(); return true;
                 case Keys.Up: case Keys.Down: case Keys.Tab:
                     if (focusables.Count == 0) return true;
                     int dir = k == Keys.Up || (k == Keys.Tab && shift) ? -1 : 1;

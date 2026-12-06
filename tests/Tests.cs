@@ -86,7 +86,7 @@ namespace Echoa
         {
             "; Echoa settings. Echoa rewrites this file; edit it while Echoa is closed.",
             "volumememory=1", "appmemory=0", "scrolltray=1", "scrollstep=5", "blocksteal=1", "rules=1", "limits=1", "rampup=0",
-            "nowplaying=1", "accent=#123456", "theme=oled", "simpleflyout=1", "micfooter=0", "sidebarcollapsed=1", "shazambutton=0", "window=-8,10,-1200,-700",
+            "nowplaying=1", "accent=#123456", "theme=oled", "simpleflyout=1", "micfooter=0", "sidebarcollapsed=1", "shazambutton=0", "smoothui=1", "window=-8,10,-1200,-700",
             "dev.{id}=hide=1|nosteal=0|vol=0.37|cap=0.8|auto=1|fallback={other}|name=Desk|label=Speakers",
             "app.spotify.exe=0.42", "hideapp.game.exe=Game",
         };
@@ -134,6 +134,7 @@ namespace Echoa
             RunThemes();
             RunSidebar();
             RunShazam();
+            RunPolish();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed;
         }

@@ -43,6 +43,7 @@ namespace Echoa
         public bool MicFooter = true;    // mic mute + level test in the flyout footer
         public bool SidebarCollapsed;    // main window's sidebar folded to icons
         public bool ShazamButton = true; // "what song is this?" button in the flyout
+        public bool SmoothUi = true;     // smooth animations and scrolling (0 = instant, lower CPU)
         public int WinX, WinY, WinW, WinH;   // main window bounds (W/H negative = maximized; 0 = default)
         public readonly Dictionary<string, DevPrefs> Devices = new Dictionary<string, DevPrefs>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, float> AppVolumes = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
@@ -150,6 +151,7 @@ namespace Echoa
                             case "micfooter": s.MicFooter = v != "0"; break;
                             case "sidebarcollapsed": s.SidebarCollapsed = v == "1"; break;
                             case "shazambutton": s.ShazamButton = v != "0"; break;
+                            case "smoothui": s.SmoothUi = v != "0"; break;
                             case "window":
                                 var wv = v.Split(',');
                                 if (wv.Length == 4 && int.TryParse(wv[0], out int wx) && int.TryParse(wv[1], out int wy) && int.TryParse(wv[2], out int ww) && int.TryParse(wv[3], out int wh))
@@ -207,6 +209,7 @@ namespace Echoa
                 "micfooter=" + B(MicFooter),
                 "sidebarcollapsed=" + B(SidebarCollapsed),
                 "shazambutton=" + B(ShazamButton),
+                "smoothui=" + B(SmoothUi),
                 "window=" + WinX + "," + WinY + "," + WinW + "," + WinH,
             };
             foreach (var kv in Devices.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))

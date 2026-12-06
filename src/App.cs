@@ -99,6 +99,7 @@ namespace Echoa
             if (S.FirstRun) Settings.StartWithWindows = true;
             Theme.SetMode(Theme.ParseMode(S.Theme));
             if (Theme.TryHex(S.Accent, out var accent)) Theme.SetAccent(accent);
+            Motion.SetSmoothUi(S.SmoothUi);
             try { AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { AppIcon = SystemIcons.Application; }
 
             panel = new EchoaPanel(this);
@@ -390,6 +391,7 @@ namespace Echoa
 
         public void SettingsChanged()
         {
+            Motion.SetSmoothUi(S.SmoothUi);
             PushSettings();
             if (!S.ShazamButton && ShazamPhase != ShazamPhase.Idle) { CancelShazam(); ShowShazamIdle(); }
             if (!S.MicFooter) MicTest(false);
@@ -705,6 +707,7 @@ namespace Echoa
             exiting = true;
             Safe(panel.HidePanel);
             Safe(() => main?.Close());
+            Safe(Motion.Shutdown);
             Safe(saveTimer.Stop);
             Safe(mediaTimer.Stop);
             Safe(() => MicTest(false));

@@ -17,8 +17,8 @@ namespace Echoa
         readonly HashSet<string> missing = new HashSet<string>();
         readonly SmoothScroller sc;
         readonly Font fName, fSmall, fIcon;
-        int hover = -1;
-        string hoverPart;
+        int hover = -1, downRow = -1;
+        string hoverPart, downPart;
         public string Empty = "No songs yet. Click the song button in the flyout while music plays and what Echoa finds shows up here.";
         int RowH => S(64);
         int CoverPx => S(44);
@@ -85,10 +85,9 @@ namespace Echoa
             g.Clear(BackColor);
             if (items.Count == 0)
             {
-                var er = new Rectangle(0, 0, Width - S(8), S(48));
-                Theme.Fill(g, er, Theme.CardSoft, S(8));
-                Ux.Edge(g, er, S(8), s);
-                TextRenderer.DrawText(g, Empty, fSmall, new Rectangle(S(14), 0, er.Width - S(20), er.Height), Theme.Dim, Ux.L);
+                var er = new RectangleF(0, 0, Width - S(8), S(48));
+                Surface.DrawCard(g, er, Theme.CardSoft, S(8), s, 0.7f);
+                TextRenderer.DrawText(g, Empty, fSmall, new Rectangle(S(14), 0, (int)er.Width - S(20), (int)er.Height), Theme.Dim, Ux.L);
                 return;
             }
             var now = DateTime.Now;
@@ -97,8 +96,9 @@ namespace Echoa
                 var r = RowRect(i);
                 if (r.Bottom < 0 || r.Top > Height) continue;
                 var f = items[i];
-                Theme.Fill(g, r, i == hover ? Theme.Card : Theme.CardSoft, S(8));
-                Ux.Edge(g, r, S(8), s);
+                float rowHov = Motion.Tween(this, "rh" + i, i == hover ? 1f : 0f, 130f);
+                Surface.DrawCard(g, r, Theme.Mix(Theme.CardSoft, Theme.Card, rowHov), S(8), s, 0.75f + 0.25f * rowHov);
+
                 var cr = new Rectangle(r.X + S(10), r.Y + (r.Height - CoverPx) / 2, CoverPx, CoverPx);
                 var cov = Cover(f);
                 if (cov != null)
@@ -108,6 +108,7 @@ namespace Echoa
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.DrawImage(cov, cr);
                     g.Restore(st);
+                    Ux.Edge(g, cr, S(6), s);
                 }
                 else
                 {
@@ -122,38 +123,52 @@ namespace Echoa
                 {
                     var b = Part(i, p);
                     bool h = i == hover && hoverPart == p;
-                    Theme.Fill(g, b, h ? Theme.CardHover : Theme.Chip, S(6));
-                    TextRenderer.DrawText(g, Label(p), fSmall, b, h ? Theme.Text : Theme.Sub, Ux.C);
+                    bool pr = h && downRow == i && downPart == p;
+                    float bh = Motion.Tween(this, "bh" + i + p, h ? 1f : 0f, 120f);
+                    float bp = Motion.Tween(this, "bp" + i + p, pr ? 1f : 0f, 80f);
+                    var br = new RectangleF(b.X, b.Y + bp * s, b.Width, b.Height);
+                    Theme.Fill(g, br, Theme.Mix(Theme.Chip, Theme.CardHover, bh), S(6));
+                    TextRenderer.DrawText(g, Label(p), fSmall, new Rectangle(b.X, (int)Math.Round(br.Y), b.Width, b.Height), Theme.Mix(Theme.Sub, Theme.Text, bh), Ux.C);
                 }
             }
-            if (MaxScroll > 0)
-            {
-                int total = items.Count * RowH, th = Math.Max(S(24), Height * Height / total);
-                int ty = (Height - th) * sc.Value / MaxScroll;
-                Theme.Fill(g, new Rectangle(Width - S(3), ty, S(3), th), Theme.Border, S(1.5f));
-            }
+            Surface.DrawScrollbar(g, Width - S(4), S(2), Height - S(4), items.Count * RowH, Height, sc.Value, sc.Alpha, s);
         }
 
         int HitRow(Point p) { for (int i = 0; i < items.Count; i++) if (RowRect(i).Contains(p)) return i; return -1; }
         string HitPart(int i, Point p) { if (i < 0) return null; foreach (var k in new[] { "yt", "sp", "forget" }) if (Part(i, k).Contains(p)) return k; return null; }
 
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); sc.NotifyPointer(true); }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            sc.NotifyPointer(true);
             int h = HitRow(e.Location);
             string part = HitPart(h, e.Location);
             if (h != hover || part != hoverPart) { hover = h; hoverPart = part; Cursor = part != null ? Cursors.Hand : Cursors.Default; Invalidate(); }
         }
 
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = -1; hoverPart = null; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); sc.NotifyPointer(false); hover = downRow = -1; hoverPart = downPart = null; Invalidate(); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            int h = HitRow(e.Location);
+            string part = HitPart(h, e.Location);
+            if (part != null) { downRow = h; downPart = part; Invalidate(); }
+        }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (e.Button != MouseButtons.Left) return;
+            int prRow = downRow;
+            string prPart = downPart;
+            downRow = -1; downPart = null;
+            if (e.Button != MouseButtons.Left) { Invalidate(); return; }
             int h = HitRow(e.Location);
             string part = HitPart(h, e.Location);
-            if (part == null) return;
+            if (part == null || h != prRow || part != prPart) { Invalidate(); return; }
             var f = items[h];
             Clicked?.Invoke(f, part);
             hover = -1; hoverPart = null;

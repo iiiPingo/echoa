@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Linq;
 using System.Windows.Forms;
@@ -40,7 +41,8 @@ namespace Echoa
         readonly Font fName, fSmall, fNum, fIcon, fIconSmall;
         readonly WheelSteps wheel = new WheelSteps();
         readonly SmoothScroller sc;
-        string hover, dragId;
+        string hover, pressKey, dragId;
+        bool mouseDownHeld;
         RectangleF dragTrack;
         int dragX;
         int RowH => S(64);
@@ -74,8 +76,9 @@ namespace Echoa
             var rows = Rows;
             if (rows.Count == 0)
             {
-                Theme.Fill(g, new Rectangle(0, 0, Width - S(2), S(48)), Theme.CardSoft, S(8));
-                TextRenderer.DrawText(g, "No microphones connected", Theme.Ui(9.5f), new Rectangle(S(16), 0, Width, S(48)), Theme.Dim, Ux.L);
+                var er = new RectangleF(0, 0, Width - S(2), S(48));
+                Surface.DrawCard(g, er, Theme.CardSoft, S(8), s, 0.7f);
+                TextRenderer.DrawText(g, "No microphones connected", fBodyFallback(), new Rectangle(S(16), 0, Width, S(48)), Theme.Dim, Ux.L);
                 return;
             }
             for (int i = 0; i < rows.Count; i++)
@@ -85,39 +88,45 @@ namespace Echoa
                 if (r.Bottom < 0 || r.Top > Height) continue;
                 bool def = d.Id == app.Snap.DefaultInputId;
                 bool hov = hover != null && hover.StartsWith(d.Id + "#");
-                Theme.Fill(g, r, def ? Theme.Card : hov ? Theme.CardSoft : Theme.RowIdle, S(8));
-                if (def) Ux.Edge(g, r, S(8), s);
+                float rowHov = Motion.Tween(this, "rh:" + d.Id, hov ? 1f : 0f, 130f);
+                Color rowFill = def ? Theme.Card : Theme.Mix(Theme.RowIdle, Theme.CardSoft, rowHov);
+                Surface.DrawCard(g, r, rowFill, S(8), s, def ? 1.0f : 0.65f + 0.25f * rowHov);
+
                 var dc = new PointF(r.X + S(14), r.Y + S(19));
                 if (def) Theme.Disc(g, dc, S(4), Theme.Accent);
-                else using (var p = new Pen(hov ? Theme.Sub : Theme.Dim, Math.Max(1, s))) g.DrawEllipse(p, dc.X - S(4), dc.Y - S(4), S(8), S(8));
+                else g.DrawEllipse(Surface.PenOf(hov ? Theme.Sub : Theme.Dim, Math.Max(1, s)), dc.X - S(4), dc.Y - S(4), S(8), S(8));
                 TextRenderer.DrawText(g, Theme.GMic, fIcon, new Rectangle(r.X + S(26), r.Y + S(7), S(24), S(24)), def ? Theme.Text : Theme.Sub, Ux.C);
                 int nx = r.X + S(56);
                 int nw = Math.Min(r.Width - S(160), TextRenderer.MeasureText(g, d.Name, fName, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + S(2));
                 TextRenderer.DrawText(g, d.Name, fName, new Rectangle(nx, r.Y + S(7), nw, S(24)), Theme.Text, Ux.L);
                 string sub = (d.Sub ?? "") + (def ? (string.IsNullOrEmpty(d.Sub) ? "" : " · ") + "default" : "");
                 if (sub.Length > 0) TextRenderer.DrawText(g, sub, fSmall, Rectangle.FromLTRB(nx + nw + S(6), r.Y + S(8), r.Right - S(12), r.Y + S(31)), Theme.Dim, Ux.L);
+
                 var mr = Mute(r);
                 bool mh = hover == d.Id + "#mute";
-                if (mh) Theme.Fill(g, mr, Theme.CardHover, S(5));
-                TextRenderer.DrawText(g, d.Muted ? Theme.GMute : Theme.GMic, fIconSmall, mr, d.Muted ? Theme.AccentText : mh ? Theme.Text : Theme.Sub, Ux.C);
+                bool mp = mouseDownHeld && mh && pressKey == d.Id + "#mute";
+                float mHov = Motion.Tween(this, "mh:" + d.Id, mh ? 1f : 0f, 130f);
+                float mPr = Motion.Tween(this, "mp:" + d.Id, mp ? 1f : 0f, 80f);
+                if (mHov > 0.02f) Theme.Fill(g, new RectangleF(mr.X, mr.Y + mPr * 0.8f * s, mr.Width, mr.Height), Color.FromArgb((int)Math.Round(255 * mHov), Theme.CardHover), S(6));
+                var muteTxtR = new Rectangle(mr.X, mr.Y + (int)Math.Round(mPr * 0.8f * s), mr.Width, mr.Height);
+                TextRenderer.DrawText(g, d.Muted ? Theme.GMute : Theme.GMic, fIconSmall, muteTxtR, d.Muted ? Theme.AccentText : Theme.Mix(Theme.Sub, Theme.Text, mHov), Ux.C);
+
                 var z = Zone(r);
-                var t = Track(z);
-                Theme.Fill(g, t, Theme.Track, t.Height / 2);
-                float x = t.X + t.Width * Math.Max(0, Math.Min(1, d.Vol));
-                Theme.Fill(g, new RectangleF(t.X, t.Y, x - t.X, t.Height), d.Muted ? Theme.Dim : Theme.Accent, t.Height / 2);
-                var c = new PointF(x, t.Y + t.Height / 2);
-                Theme.Disc(g, c, S(9.5f), Theme.ThumbEdge);
-                Theme.Disc(g, c, S(8.5f), Theme.ThumbOuter);
-                Theme.Disc(g, c, hover == d.Id + "#slider" ? S(6.5f) : S(5.5f), d.Muted ? Theme.Sub : Theme.Accent);
+                bool slHot = hover == d.Id + "#slider" || dragId == d.Id;
+                bool slPress = dragId == d.Id;
+                float sHov = Motion.Spring(this, "sh:" + d.Id, slHot ? 1f : 0f, 34f);
+                float sPr = Motion.Tween(this, "sp:" + d.Id, slPress ? 1f : 0f, 80f);
+                float sMute = Motion.Tween(this, "sm:" + d.Id, d.Muted ? 1f : 0f, 130f);
+                Surface.DrawVolumeSlider(g, Track(z), d.Vol, true, sHov, sPr, sMute, s);
+
                 TextRenderer.DrawText(g, ((int)Math.Round(d.Vol * 100)).ToString(), fNum, Rectangle.FromLTRB(r.Right - S(42), z.Y, r.Right - S(10), z.Bottom), d.Muted ? Theme.Dim : Theme.Sub, Ux.R);
             }
             if (Overflow)
-            {
-                int th = Math.Max(S(24), Height * Height / ContentH);
-                int ty = (Height - th) * sc.Value / Math.Max(1, ContentH - Height);
-                Theme.Fill(g, new Rectangle(Width - S(3), ty, S(3), th), Theme.Border, S(1.5f));
-            }
+                Surface.DrawScrollbar(g, Width - S(4), S(2), Height - S(4), ContentH, Height, sc.Value, sc.Alpha, s);
         }
+
+        Font fEmptyCached;
+        Font fBodyFallback() => fEmptyCached ?? (fEmptyCached = Theme.Ui(9.5f));
 
         string Hit(Point p, out DevSnap dev)
         {
@@ -135,22 +144,32 @@ namespace Echoa
             return null;
         }
 
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); sc.NotifyPointer(true); }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            sc.NotifyPointer(true);
             if (dragId != null) { Apply(e.X, false); return; }
             string h = Hit(e.Location, out var d);
             if (h != hover) { hover = h; Invalidate(); }
             Cursor = h != null && !(h.EndsWith("#row") && d.Id == app.Snap.DefaultInputId) ? Cursors.Hand : Cursors.Default;
         }
 
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (dragId == null && hover != null) { hover = null; Invalidate(); } }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            sc.NotifyPointer(false);
+            if (dragId == null && (hover != null || mouseDownHeld)) { hover = null; mouseDownHeld = false; Invalidate(); }
+        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
             string h = Hit(e.Location, out var d);
-            if (e.Button != MouseButtons.Left || h == null || !h.EndsWith("#slider")) return;
+            pressKey = h;
+            if (e.Button == MouseButtons.Left) mouseDownHeld = true;
+            if (e.Button != MouseButtons.Left || h == null || !h.EndsWith("#slider")) { Invalidate(); return; }
             int i = Rows.IndexOf(d);
             dragId = d.Id;
             dragTrack = Track(Zone(Row(i)));
@@ -161,9 +180,10 @@ namespace Echoa
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (dragId != null) { Apply(e.X, true); dragId = null; Capture = false; return; }
+            mouseDownHeld = false;
+            if (dragId != null) { Apply(e.X, true); dragId = null; Capture = false; Invalidate(); return; }
             string h = Hit(e.Location, out var d);
-            if (h == null || e.Button != MouseButtons.Left) return;
+            if (h == null || e.Button != MouseButtons.Left) { Invalidate(); return; }
             if (h.EndsWith("#mute")) app.DeviceMute(d.Id, !d.Muted);
             else if (h.EndsWith("#row") && d.Id != app.Snap.DefaultInputId) app.SetDefaultInput(d.Id);
             Invalidate();
@@ -177,7 +197,6 @@ namespace Echoa
             Invalidate();
         }
 
-        // Alt+Tab or a popup took the mouse mid-drag: finish there, so the slider can't follow the pointer afterwards
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
@@ -193,7 +212,6 @@ namespace Echoa
             base.OnMouseWheel(e);
             if (dragId != null) return;
             string h = Hit(e.Location, out var d);
-            // a list too long to fit scrolls; only the slider itself changes the volume there
             if (Overflow && (h == null || !h.EndsWith("#slider"))) { sc.Wheel(e.Delta, RowH); return; }
             if (d == null) return;
             int notches = wheel.Take(d.Id, e.Delta);
@@ -204,9 +222,19 @@ namespace Echoa
         }
 
         protected override void OnResize(EventArgs e) { base.OnResize(e); sc?.Fit(); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                sc.Dispose();
+                fName.Dispose(); fSmall.Dispose(); fNum.Dispose(); fIcon.Dispose(); fIconSmall.Dispose();
+                fEmptyCached?.Dispose();
+            }
+            base.Dispose(disposing);
+        }
     }
 
-    // the output devices as a pickable list (left side of the Devices page)
+    // Output devices pickable list (left side of the Devices page) with spring-gliding active card + left bar.
     class PickList : EchoaControl
     {
         public class Item { public string Id, Title, Sub, Glyph; public bool Connected; }
@@ -216,15 +244,16 @@ namespace Echoa
         int hover = -1;
         readonly SmoothScroller sc;
         int scroll => sc.Value;
-        readonly Font fName, fSmall, fIcon;
+        readonly Font fName, fNameSemi, fSmall, fIcon;
         int RowH => S(52);
 
         public PickList(float scale) : base(scale)
         {
             fName = Theme.Ui(10f);
+            fNameSemi = Theme.UiSemi(10f);
             fSmall = Theme.Ui(8.5f);
             fIcon = new Font(Theme.IconFont, 12f);
-            sc = new SmoothScroller(this, () => items.Count * RowH - Height);
+            sc = new SmoothScroller(this, () => Math.Max(0, items.Count * RowH - Height));
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.Selectable, true);
         }
@@ -237,31 +266,54 @@ namespace Echoa
             Invalidate();
         }
 
-        Rectangle RowRect(int i) => new Rectangle(0, i * RowH - scroll, Width - S(6), RowH - S(4));
+        Rectangle RowRect(int i) => new Rectangle(0, i * RowH - scroll, Width - S(8), RowH - S(4));
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(BackColor);
+
+            int selIndex = items.FindIndex(x => x.Id == Selected);
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (i == selIndex) continue;
+                var r = RowRect(i);
+                if (r.Bottom < 0 || r.Top > Height) continue;
+                float hv = Motion.Tween(this, "ph" + i, i == hover ? 1f : 0f, 120f);
+                if (hv > 0.02f)
+                    Theme.Fill(g, r, Color.FromArgb((int)Math.Round(255 * hv), Theme.CardSoft), S(8));
+            }
+
+            if (selIndex >= 0)
+            {
+                var sr = RowRect(selIndex);
+                float glideY = Motion.Spring(this, "selY", sr.Y, 34f);
+                var pill = new RectangleF(sr.X, glideY, sr.Width, sr.Height);
+                Surface.DrawCard(g, pill, Theme.Card, S(8), s, 1.0f);
+                var bar = new RectangleF(pill.X + S(1), pill.Y + S(13), S(3), pill.Height - S(26));
+                Surface.DrawAccentFill(g, bar, Theme.Accent, S(1.5f), s);
+            }
+
             for (int i = 0; i < items.Count; i++)
             {
                 var r = RowRect(i);
+                if (r.Bottom < 0 || r.Top > Height) continue;
                 var it = items[i];
-                bool sel = it.Id == Selected;
-                if (sel) { Theme.Fill(g, r, Theme.Card, S(8)); Ux.Edge(g, r, S(8), s); }
-                else if (i == hover) Theme.Fill(g, r, Theme.CardSoft, S(8));
-                if (sel) Theme.Fill(g, new Rectangle(r.X, r.Y + S(14), S(3), r.Height - S(28)), Theme.Accent, S(1.5f));
-                Color c = it.Connected ? (sel ? Theme.Text : Theme.Sub) : Theme.Dim;
+                bool sel = i == selIndex;
+                Color c = it.Connected ? (sel ? Theme.AccentText : Theme.Sub) : Theme.Dim;
                 TextRenderer.DrawText(g, it.Glyph, fIcon, new Rectangle(r.X + S(10), r.Y, S(26), r.Height), c, Ux.C);
-                TextRenderer.DrawText(g, it.Title, fName, new Rectangle(r.X + S(44), r.Y + S(6), r.Width - S(50), r.Height / 2 - S(2)), it.Connected ? Theme.Text : Theme.Sub, Ux.L);
-                TextRenderer.DrawText(g, it.Sub, fSmall, new Rectangle(r.X + S(44), r.Y + r.Height / 2, r.Width - S(50), r.Height / 2 - S(6)), Theme.Dim, Ux.L);
+                TextRenderer.DrawText(g, it.Title, sel ? fNameSemi : fName, new Rectangle(r.X + S(44), r.Y + S(6), Math.Max(0, r.Width - S(50)), r.Height / 2 - S(2)), it.Connected ? Theme.Text : Theme.Sub, Ux.L);
+                TextRenderer.DrawText(g, it.Sub, fSmall, new Rectangle(r.X + S(44), r.Y + r.Height / 2, Math.Max(0, r.Width - S(50)), r.Height / 2 - S(6)), Theme.Dim, Ux.L);
             }
+
+            Surface.DrawScrollbar(g, Width - S(4), S(2), Height - S(4), items.Count * RowH, Height, scroll, sc.Alpha, s);
         }
 
         int Hit(Point p) { for (int i = 0; i < items.Count; i++) if (RowRect(i).Contains(p)) return i; return -1; }
-        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int h = Hit(e.Location); if (h != hover) { hover = h; Invalidate(); } }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = -1; Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); sc.NotifyPointer(true); }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); sc.NotifyPointer(true); int h = Hit(e.Location); if (h != hover) { hover = h; Invalidate(); } }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); sc.NotifyPointer(false); hover = -1; Invalidate(); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); int h = Hit(e.Location); if (h >= 0) Select(items[h].Id); }
         protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); sc.Wheel(e.Delta, RowH); }
         protected override void OnResize(EventArgs e) { base.OnResize(e); sc?.Fit(); }
@@ -274,6 +326,196 @@ namespace Echoa
             else if (e.KeyCode == Keys.Up && i > 0) Select(items[i - 1].Id);
         }
         public void Select(string id) { if (Selected == id) return; Selected = id; Invalidate(); SelectedChanged?.Invoke(); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { sc.Dispose(); fName.Dispose(); fNameSemi.Dispose(); fSmall.Dispose(); fIcon.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+
+    // Smooth-scrolling container with slim auto-fading overlay scrollbar for the Settings page.
+    sealed class SmoothScrollHost : Control
+    {
+        public readonly Control Body;
+        readonly SmoothScroller sc;
+        readonly float s;
+        int contentHeight;
+
+        sealed class BodySurface : Control
+        {
+            public BodySurface()
+            {
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            }
+        }
+
+        public SmoothScrollHost(float scale, int totalHeight)
+        {
+            s = scale;
+            contentHeight = totalHeight;
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Text;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Body = new BodySurface { BackColor = Theme.Bg, ForeColor = Theme.Text, Location = Point.Empty, Size = new Size(400, totalHeight) };
+            Controls.Add(Body);
+            sc = new SmoothScroller(this, () => Math.Max(0, contentHeight - Height));
+        }
+
+        public void SetContentHeight(int h)
+        {
+            contentHeight = h;
+            Body.Height = Math.Max(h, Height);
+            sc.Fit();
+            SyncBodyTop();
+        }
+
+        public void HookWheelTree(Control root)
+        {
+            root.MouseWheel += (o, e) => ScrollWheel(e.Delta);
+            root.MouseEnter += (o, e) => sc.NotifyPointer(true);
+            root.MouseMove += (o, e) => sc.NotifyPointer(true);
+            root.MouseLeave += (o, e) =>
+            {
+                if (!ClientRectangle.Contains(PointToClient(Cursor.Position))) sc.NotifyPointer(false);
+            };
+            foreach (Control ch in root.Controls) HookWheelTree(ch);
+        }
+
+        void ScrollWheel(int delta)
+        {
+            sc.Wheel(delta, 48f * s);
+            SyncBodyTop();
+        }
+
+        void SyncBodyTop()
+        {
+            int top = -sc.Value;
+            int w = Math.Max(100, Width - (contentHeight > Height ? (int)Math.Round(10 * s) : 0));
+            if (Body.Top != top || Body.Width != w)
+                Body.SetBounds(0, top, w, Math.Max(contentHeight, Height));
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            sc?.Fit();
+            SyncBodyTop();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            SyncBodyTop();
+            e.Graphics.Clear(BackColor);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            // Draw slim overlay scrollbar on top after child controls paint, when overflowing
+            if (m.Msg == 0x000F /* WM_PAINT */ && contentHeight > Height && IsHandleCreated)
+            {
+                float alpha = sc.Alpha;
+                if (alpha > 0.02f)
+                {
+                    try
+                    {
+                        using (var g = CreateGraphics())
+                        {
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            Surface.DrawScrollbar(g, Width - 4f * s, 2f * s, Height - 4f * s, contentHeight, Height, sc.Value, alpha, s);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) sc.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    // Crisp 6-8px directional slide + cross-fade surface used during 160ms page transitions.
+    sealed class PageTransitionSurface : Control
+    {
+        Bitmap bmpOut, bmpIn;
+        int dir = 1;
+        readonly float s;
+        public event Action Completed;
+        public event Action<Point> Interrupted;
+
+        public PageTransitionSurface(float scale)
+        {
+            s = scale;
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Text;
+            Visible = false;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        }
+
+        public void Begin(Bitmap outgoing, Bitmap incoming, int direction)
+        {
+            ReleaseBitmaps();
+            bmpOut = outgoing;
+            bmpIn = incoming;
+            dir = direction >= 0 ? 1 : -1;
+            BackColor = Theme.Bg;
+            Visible = true;
+            BringToFront();
+            Motion.StartTween(this, "pageFade", 0f, 1f, 160f);
+            Invalidate();
+        }
+
+        public void StopClean()
+        {
+            Visible = false;
+            ReleaseBitmaps();
+        }
+
+        void ReleaseBitmaps()
+        {
+            if (bmpOut != null) { bmpOut.Dispose(); bmpOut = null; }
+            if (bmpIn != null) { bmpIn.Dispose(); bmpIn = null; }
+        }
+
+        static void DrawAlpha(Graphics g, Bitmap bmp, int x, int y, float alpha)
+        {
+            if (bmp == null || alpha <= 0.01f) return;
+            if (alpha >= 0.99f) { g.DrawImageUnscaled(bmp, x, y); return; }
+            using (var ia = new ImageAttributes())
+            {
+                ia.SetColorMatrix(new ColorMatrix { Matrix33 = alpha });
+                g.DrawImage(bmp, new Rectangle(x, y, bmp.Width, bmp.Height), 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, ia);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            float t = Motion.Tween(this, "pageFade", 1f, 160f);
+            int slidePx = (int)Math.Round(7f * s);
+            DrawAlpha(g, bmpOut, 0, (int)Math.Round(-dir * slidePx * 0.65f * t), (1f - t) * 0.7f);
+            DrawAlpha(g, bmpIn, 0, (int)Math.Round(dir * slidePx * (1f - t)), t);
+            if (t >= 0.998f && !Motion.IsSlotActive(this, "pageFade"))
+            {
+                BeginInvoke((Action)(() => { if (Visible) Completed?.Invoke(); }));
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            Interrupted?.Invoke(e.Location);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) ReleaseBitmaps();
+            base.Dispose(disposing);
+        }
     }
 
     // ---------------------------------------------------------------- the main window
@@ -283,15 +525,15 @@ namespace Echoa
         readonly float s;
         readonly string[] pages = { "Inputs", "Devices", "Apps", "Shazams", "Settings" };
         readonly string[] navGlyphs = { Theme.GMic, Theme.GSpeakers, Theme.GApp, null /* drawn: Icons.Listen */, Theme.GSettings };
-        // Ctrl+1..4 stay what they were before Shazams came in; Ctrl+5 is the new page
         static readonly string[] hotkeyPages = { "Inputs", "Devices", "Apps", "Settings", "Shazams" };
         readonly List<Panel> pagePanels = new List<Panel>();
-        readonly Font fBody, fSmall, fTitle, fNav, fH2, fLogo, fNavIcon;
-        int page, hoverNav = -1;
+        readonly PageTransitionSurface pageTrans;
+        readonly Font fBody, fSmall, fTitle, fNav, fNavSemi, fH2, fLogo, fNavIcon;
+        int page = -1, hoverNav = -1, downNav = -1;
 
-        // sidebar: the same collapsible one as Tonic (168 px open, 52 px folded, 180 ms ease-out slide)
+        // sidebar: Tonic's exact 168 px open -> 52 px folded geometry
         public const double SidebarAnimMs = 180;
-        bool sidebarCollapsed, hoverLogo, downLogo;
+        bool sidebarCollapsed, hoverLogo, downLogo, navLease;
         int curNavW, animFromW, animTargetW;
         readonly Timer navTimer;
         readonly Stopwatch navClock = new Stopwatch();
@@ -312,7 +554,7 @@ namespace Echoa
         CapSlider dCap;
         FlatBtn dTest, dDefault;
         bool binding;
-        string boundDev;   // the device whose name is in the name box
+        string boundDev;
         // apps
         ItemList remembered, hiddenApps;
         // shazams
@@ -320,6 +562,7 @@ namespace Echoa
         FlatBtn clearShazams;
         Timer clearArm;
         // settings
+        SmoothScrollHost settingsScroll;
         readonly List<Tuple<Toggle, Func<bool>>> settingToggles = new List<Tuple<Toggle, Func<bool>>>();
 
         int S(float v) => (int)Math.Round(v * s);
@@ -328,10 +571,8 @@ namespace Echoa
         int NavW => curNavW > 0 ? curNavW : ExpandedNavW;
         int W => S(800);
         int H => S(640);
-        // the page area next to a nav of width navW
         Rectangle ContentFor(int navW) => new Rectangle(navW + S(28), S(22), Math.Max(S(200), ClientSize.Width - navW - S(52)), Math.Max(S(200), ClientSize.Height - S(44)));
 
-        // Tonic's slide: ease-out cubic from one width to the other, never past either end
         public static int ComputeSidebarWidth(int fromW, int toW, double elapsedMs, double durationMs = SidebarAnimMs)
         {
             if (durationMs <= 0) return toW;
@@ -340,6 +581,12 @@ namespace Echoa
             int w = (int)Math.Round(fromW + (toW - fromW) * ease);
             int lo = Math.Min(fromW, toW), hi = Math.Max(fromW, toW);
             return Math.Max(lo, Math.Min(hi, w));
+        }
+
+        void SetNavLease(bool want)
+        {
+            if (want && !navLease) { navLease = true; Motion.BeginExternalAnimation(); }
+            else if (!want && navLease) { navLease = false; Motion.EndExternalAnimation(); }
         }
 
         public MainWindow(IMainHost a, string startPage, string devId)
@@ -356,21 +603,21 @@ namespace Echoa
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             using (var g = CreateGraphics()) s = g.DpiX / 96f;
-            // folded or not as it was left, straight away (no slide at start)
+
             sidebarCollapsed = app.S.SidebarCollapsed;
             curNavW = animFromW = animTargetW = sidebarCollapsed ? CollapsedNavW : ExpandedNavW;
-            navTimer = new Timer { Interval = 16 };
-            navTimer.Tick += (o, e) => { try { StepSidebarAnim(); } catch (Exception ex) { navTimer.Stop(); Log.Crash(ex); } };
+            navTimer = new Timer { Interval = 8 };
+            navTimer.Tick += (o, e) => { try { StepSidebarAnim(); } catch (Exception ex) { navTimer.Stop(); SetNavLease(false); Log.Crash(ex); } };
             ClientSize = new Size(W, H);
             fBody = Theme.Ui(10f);
             fSmall = Theme.Ui(9f);
             fTitle = Theme.UiTitle(15f);
             fH2 = Theme.UiSemi(10.5f);
             fNav = Theme.Ui(10f);
+            fNavSemi = Theme.UiSemi(10f);
             fLogo = Theme.UiTitle(13f);
             fNavIcon = new Font(Theme.IconFont, 10.5f);
 
-            // owner-drawn so it follows the theme (the native tooltip is a white box)
             tip = new ToolTip { InitialDelay = 350, ReshowDelay = 100, AutoPopDelay = 4000, OwnerDraw = true };
             tip.Popup += (o, e) =>
             {
@@ -387,13 +634,17 @@ namespace Echoa
                 try
                 {
                     var g = e.Graphics;
-                    using (var b = new SolidBrush(Theme.MenuBack)) g.FillRectangle(b, e.Bounds);
-                    using (var pen = new Pen(Theme.Hairline.IsEmpty ? Theme.Border : Theme.Hairline, 1))
-                        g.DrawRectangle(pen, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+                    g.FillRectangle(Surface.Brush(Theme.MenuBack), e.Bounds);
+                    g.DrawRectangle(Surface.PenOf(Theme.Hairline.IsEmpty ? Theme.Border : Theme.Hairline, 1), 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
                     TextRenderer.DrawText(g, e.ToolTipText, fSmall, e.Bounds, Theme.Text, TipFlags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
                 catch (Exception ex) { Log.Crash(ex); }
             };
+
+            pageTrans = new PageTransitionSurface(s);
+            pageTrans.Completed += FinishPageTransition;
+            pageTrans.Interrupted += pt => FinishPageTransition();
+            Controls.Add(pageTrans);
 
             BuildInputs();
             BuildDevices();
@@ -403,7 +654,7 @@ namespace Echoa
             ModelChanged();
             if (devId != null) pick.Select(devId);
             int start = Array.IndexOf(pages, startPage ?? "");
-            ShowPage(start < 0 ? 0 : start);
+            ShowPage(start < 0 ? 0 : start, animate: false);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -414,6 +665,7 @@ namespace Echoa
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            FinishPageTransition();
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.Escape && !(dName != null && dName.Box.Focused)) { Close(); e.Handled = true; }
             if (e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D5) { ShowPage(Array.IndexOf(pages, hotkeyPages[e.KeyCode - Keys.D1])); e.Handled = true; }
@@ -502,7 +754,7 @@ namespace Echoa
             y += S(82);
             dTest = new FlatBtn("Play test sound", s) { Location = new Point(x, y), Width = S(140) };
             dTest.Click += (o, e) => { if (pick.Selected != null) app.PlayTest(pick.Selected); };
-            dDefault = new FlatBtn("Make default", s) { Location = new Point(x + S(150), y), Width = S(130) };
+            dDefault = new FlatBtn("Make default", s, primary: true) { Location = new Point(x + S(150), y), Width = S(130) };
             dDefault.Click += (o, e) => { if (pick.Selected != null) { app.SetDefault(pick.Selected); BindDevice(); } };
             p.Controls.Add(dTest);
             p.Controls.Add(dDefault);
@@ -550,7 +802,7 @@ namespace Echoa
 
         void BindDevice()
         {
-            if (pick.Selected != boundDev) SaveName();   // what was typed belongs to the device being left
+            if (pick.Selected != boundDev) SaveName();
             string id = pick.Selected;
             binding = true;
             try
@@ -587,8 +839,11 @@ namespace Echoa
                 dCap.Value = pr.Cap;
                 dCap.Enabled = app.S.CapsOn;
                 dTest.Enabled = d != null;
-                dDefault.Enabled = d != null && id != app.Snap.DefaultId;
+                bool canMakeDef = d != null && id != app.Snap.DefaultId;
+                dDefault.Enabled = canMakeDef;
+                dDefault.Primary = canMakeDef;
                 dDefault.Text = d != null && id == app.Snap.DefaultId ? "It's the default" : "Make default";
+                dDefault.Invalidate();
             }
             finally { binding = false; }
         }
@@ -637,7 +892,6 @@ namespace Echoa
                 else if (part == "forget") { app.ForgetShazam(f); shazamList.ForgetCachedCover(f.Key); }
             };
             p.Controls.Add(shazamList);
-            // Clear all asks twice: the first click arms it for a few seconds
             clearShazams = new FlatBtn("Clear all", s) { Width = S(110), Location = new Point(p.Width - S(110) - S(8), 0), Anchor = AnchorStyles.Top | AnchorStyles.Right };
             clearArm = new Timer { Interval = 3000 };
             clearArm.Tick += (o, e) => { clearArm.Stop(); clearShazams.Text = "Clear all"; clearShazams.Invalidate(); };
@@ -655,7 +909,7 @@ namespace Echoa
         {
             if (shazamList == null) return;
             var list = app.Shazams;
-            for (int i = list.Count - 1; i >= 0 && i >= list.Count - 3; i--) shazamList.ForgetCachedCover(list[i].Key);   // a new find's cover may have just arrived
+            for (int i = list.Count - 1; i >= 0 && i >= list.Count - 3; i--) shazamList.ForgetCachedCover(list[i].Key);
             FillShazams();
         }
 
@@ -669,36 +923,45 @@ namespace Echoa
         void BuildSettings()
         {
             var p = NewPage("Settings", "Everything here takes effect right away.");
-            p.AutoScroll = true;   // scrolls when the window is made small
-            Ux.Dark(p);
-            int y = S(64), w = p.Width;
-            var themeLabel = Lbl(p, "Theme", 0, y, S(120), S(36), Theme.Text, fBody);
+            settingsScroll = new SmoothScrollHost(s, S(640))
+            {
+                Location = new Point(0, S(62)),
+                Size = new Size(p.Width, p.Height - S(62)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            };
+            p.Controls.Add(settingsScroll);
+
+            var body = settingsScroll.Body;
+            int y = S(4), w = body.Width;
+            var themeLabel = Lbl(body, "Theme", 0, y, S(120), S(36), Theme.Text, fBody);
             themeLabel.TextAlign = ContentAlignment.MiddleLeft;
             themeLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             themePick = new Segmented(s, "Dark", "OLED", "Light") { Location = new Point(S(120), y), Anchor = AnchorStyles.Top | AnchorStyles.Left };
             themePick.Index = (int)Theme.Mode;
             themePick.Picked += i => app.SetTheme((ThemeMode)i);
-            p.Controls.Add(themePick);
+            body.Controls.Add(themePick);
             themePick.BringToFront();
             y += S(48);
-            var accentLabel = Lbl(p, "Accent colour", 0, y, S(120), S(36), Theme.Text, fBody);
+            var accentLabel = Lbl(body, "Accent colour", 0, y, S(120), S(36), Theme.Text, fBody);
             accentLabel.TextAlign = ContentAlignment.MiddleLeft;
-            accentLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;   // fixed width: it sits on top of the swatches, so it must not stretch over them
+            accentLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             var sw = new SwatchRow(s) { Location = new Point(S(120), y), Width = w - S(120), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             Theme.TryHex(app.S.Accent, out var cur);
             sw.Value = app.S.Accent.Length == 0 ? Theme.DefaultAccent : cur;
             sw.Picked += c => { app.SetAccent(c); RefreshAll(this); };
-            p.Controls.Add(sw);
+            body.Controls.Add(sw);
             y += S(46);
+
             var st = app.S;
             void Add(string text, string hint, Func<bool> get, Action<bool> set)
             {
-                var t = Tg(p, text, 0, y, w, hint);
+                var t = Tg(body, text, 0, y, w, hint);
                 t.On = get();
                 t.Changed += () => { set(t.On); app.SettingsChanged(); BindDevice(); };
                 settingToggles.Add(Tuple.Create(t, get));
                 y += hint != null ? S(50) : S(34);
             }
+            Add("Smooth UI", "Smooth animations and scrolling. Turn off for lower CPU use.", () => st.SmoothUi, v => { st.SmoothUi = v; Motion.SetSmoothUi(v); });
             Add("Remember each device's volume", "When a device reconnects, it gets its last volume back.", () => st.VolumeMemory, v => st.VolumeMemory = v);
             Add("Remember app volumes", "Apps start at the volume you last set for them in Echoa.", () => st.AppMemory, v => st.AppMemory = v);
             Add("Auto-switch rules", "Set per device on the Devices page: switch on connect, fall back on disconnect.", () => st.RulesOn, v => st.RulesOn = v);
@@ -713,29 +976,44 @@ namespace Echoa
             Add("Start Echoa with Windows", null, () => Settings.StartWithWindows, v => Settings.StartWithWindows = v);
             var folder = new FlatBtn("Open data folder", s) { Location = new Point(0, y + S(10)), Width = S(150) };
             folder.Click += (o, e) => { try { Process.Start("explorer.exe", "\"" + Settings.Dir + "\""); } catch { } };
-            p.Controls.Add(folder);
+            body.Controls.Add(folder);
+
+            settingsScroll.SetContentHeight(y + S(52));
+            settingsScroll.HookWheelTree(p);
         }
 
         protected override void OnResize(EventArgs e)
         {
+            FinishPageTransition();
             base.OnResize(e);
             if (navTimer != null && !navTimer.Enabled) LayoutAllPages();
             Invalidate();
         }
 
-        // every page next to the nav (navW: the width it is about to have)
         void LayoutAllPages(int navW = -1)
         {
-            // minimized (or not laid out yet): don't squeeze the pages, their anchored contents would lose their places
             if (WindowState == FormWindowState.Minimized || ClientSize.Width < S(300) || ClientSize.Height < S(200)) return;
             var c = ContentFor(navW < 0 ? NavW : navW);
             foreach (var p in pagePanels) if (p.Bounds != c) p.Bounds = c;
+            if (pageTrans != null && pageTrans.Visible) pageTrans.Bounds = c;
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             base.OnFormClosed(e);
-            try { navTimer.Stop(); navTimer.Dispose(); tip.Dispose(); clearArm?.Dispose(); } catch { }
+            try
+            {
+                FinishPageTransition();
+                SetNavLease(false);
+                Motion.StopForWindow(this);
+                navTimer.Stop(); navTimer.Dispose();
+                tip.Dispose();
+                clearArm?.Dispose();
+                pageTrans?.Dispose();
+                fBody.Dispose(); fSmall.Dispose(); fTitle.Dispose(); fNav.Dispose();
+                fNavSemi.Dispose(); fH2.Dispose(); fLogo.Dispose(); fNavIcon.Dispose();
+            }
+            catch { }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -746,7 +1024,6 @@ namespace Echoa
             app.MainBounds = max ? new Rectangle(b.Location, new Size(-b.Width, -b.Height)) : b;
         }
 
-        // back from the taskbar the way it was, maximized included
         public void RestoreIfMinimized()
         {
             if (WindowState == FormWindowState.Minimized) Native.ShowWindow(Handle, Native.SW_RESTORE);
@@ -755,12 +1032,11 @@ namespace Echoa
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            MinimumSize = SizeFromClientSize(new Size(S(750), S(520)));   // the smallest size where every page fits
+            MinimumSize = SizeFromClientSize(new Size(S(750), S(520)));
             var r = app.MainBounds;
             if (r.IsEmpty) return;
             bool max = r.Width < 0;
             r = new Rectangle(r.X, r.Y, Math.Abs(r.Width), Math.Abs(r.Height));
-            // only restore if it's still on a screen (monitors change)
             if (Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(new Rectangle(r.X, r.Y, Math.Min(r.Width, 200), 60))))
             {
                 StartPosition = FormStartPosition.Manual;
@@ -780,7 +1056,7 @@ namespace Echoa
 
         public void ValuesChanged() => mix.Invalidate();
 
-        // ------------------------------------------------------------ nav (Tonic's sidebar)
+        // ------------------------------------------------------------ nav (Tonic's 168 -> 52 sidebar + spring-gliding active pill)
         float ExpandFrac => ExpandedNavW == CollapsedNavW
             ? 1f
             : Math.Max(0f, Math.Min(1f, (NavW - CollapsedNavW) / (float)(ExpandedNavW - CollapsedNavW)));
@@ -793,13 +1069,61 @@ namespace Echoa
 
         Rectangle NavStrip(int extra) => new Rectangle(0, 0, NavW + extra, ClientSize.Height);
 
-        void ShowPage(int i)
+        Bitmap CapturePanel(Panel p)
         {
-            page = i;
-            for (int k = 0; k < pagePanels.Count; k++) pagePanels[k].Visible = k == i;
+            if (p.Width <= 0 || p.Height <= 0) return null;
+            var bmp = new Bitmap(p.Width, p.Height);
+            try { p.DrawToBitmap(bmp, new Rectangle(0, 0, p.Width, p.Height)); return bmp; }
+            catch { bmp.Dispose(); return null; }
+        }
+
+        void FinishPageTransition()
+        {
+            if (pageTrans == null || !pageTrans.Visible) return;
+            pageTrans.StopClean();
+            for (int k = 0; k < pagePanels.Count; k++) pagePanels[k].Visible = k == page;
+        }
+
+        void ShowPage(int i, bool animate = true)
+        {
+            if (i < 0 || i >= pagePanels.Count) return;
+            int prev = page;
             if (pages[i] == "Apps") FillApps();
             if (pages[i] == "Shazams") FillShazams();
             if (pages[i] == "Settings") foreach (var t in settingToggles) t.Item1.On = t.Item2();
+
+            bool canSlide = animate && prev >= 0 && prev != i && Visible && IsHandleCreated
+                && WindowState != FormWindowState.Minimized && Location.X > -5000 && Motion.Enabled && !navTimer.Enabled;
+
+            FinishPageTransition();
+            page = i;
+
+            if (canSlide)
+            {
+                var contentRect = ContentFor(NavW);
+                pagePanels[prev].Bounds = contentRect;
+                pagePanels[i].Bounds = contentRect;
+                Bitmap outBmp = CapturePanel(pagePanels[prev]);
+                pagePanels[prev].Visible = false;
+                pagePanels[i].Visible = true;
+                Bitmap inBmp = CapturePanel(pagePanels[i]);
+                if (outBmp != null && inBmp != null)
+                {
+                    pagePanels[i].Visible = false;
+                    pageTrans.Bounds = contentRect;
+                    pageTrans.Begin(outBmp, inBmp, i > prev ? 1 : -1);
+                }
+                else
+                {
+                    outBmp?.Dispose();
+                    inBmp?.Dispose();
+                    for (int k = 0; k < pagePanels.Count; k++) pagePanels[k].Visible = k == i;
+                }
+            }
+            else
+            {
+                for (int k = 0; k < pagePanels.Count; k++) pagePanels[k].Visible = k == i;
+            }
             Invalidate(NavStrip(S(4)));
         }
 
@@ -807,24 +1131,44 @@ namespace Echoa
 
         void ToggleSidebar()
         {
+            FinishPageTransition();
             sidebarCollapsed = !sidebarCollapsed;
             app.S.SidebarCollapsed = sidebarCollapsed;
             app.SaveSoon();
             animFromW = NavW;
             animTargetW = sidebarCollapsed ? CollapsedNavW : ExpandedNavW;
-            if (animTargetW > animFromW) LayoutAllPages(animTargetW);   // opening: lay out at the final width first
+            if (!Motion.Enabled)
+            {
+                navTimer.Stop();
+                SetNavLease(false);
+                curNavW = animTargetW;
+                LayoutAllPages();
+                UpdateSidebarTooltip();
+                Invalidate();
+                return;
+            }
+            if (animTargetW > animFromW) LayoutAllPages(animTargetW);
             navClock.Restart();
+            SetNavLease(true);
             if (!navTimer.Enabled) navTimer.Start();
             UpdateSidebarTooltip();
         }
 
         void StepSidebarAnim()
         {
-            if (IsDisposed) { navTimer.Stop(); return; }
+            if (IsDisposed) { navTimer.Stop(); SetNavLease(false); return; }
+            if (!Motion.Enabled)
+            {
+                curNavW = animTargetW;
+                navTimer.Stop();
+                SetNavLease(false);
+                LayoutAllPages();
+                Invalidate();
+                return;
+            }
             double elapsed = navClock.Elapsed.TotalMilliseconds;
             int prevW = NavW;
             curNavW = ComputeSidebarWidth(animFromW, animTargetW, elapsed, SidebarAnimMs);
-            // the open page moves with the sidebar
             if (page >= 0 && page < pagePanels.Count && WindowState != FormWindowState.Minimized)
                 pagePanels[page].Bounds = ContentFor(curNavW);
             Invalidate(new Rectangle(0, 0, Math.Max(prevW, curNavW) + S(4), ClientSize.Height));
@@ -833,15 +1177,16 @@ namespace Echoa
             {
                 curNavW = animTargetW;
                 navTimer.Stop();
+                SetNavLease(false);
                 LayoutAllPages();
                 Invalidate(new Rectangle(0, 0, Math.Max(prevW, curNavW) + S(4), ClientSize.Height));
             }
         }
 
-        // for the tests: fold or unfold without the slide
         internal void SetSidebarForTest(bool collapsed)
         {
             navTimer.Stop();
+            SetNavLease(false);
             sidebarCollapsed = collapsed;
             curNavW = animFromW = animTargetW = collapsed ? CollapsedNavW : ExpandedNavW;
             LayoutAllPages();
@@ -849,7 +1194,7 @@ namespace Echoa
         }
 
         internal void ToggleSidebarForTest() => ToggleSidebar();
-        internal void SetNavWidthForTest(int w) { navTimer.Stop(); curNavW = w; }
+        internal void SetNavWidthForTest(int w) { navTimer.Stop(); SetNavLease(false); curNavW = w; }
         internal void StepSidebarForTest() => StepSidebarAnim();
         internal bool SidebarAnimating => navTimer.Enabled;
         internal int NavWidthForTest => NavW;
@@ -876,31 +1221,34 @@ namespace Echoa
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Theme.Bg);
-            using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 0, 0, NavW, ClientSize.Height);
-            // OLED / Light: the title bar is the same colour as the window, so a hairline marks where it ends (like Minibar);
-            // OLED also edges the nav on the right, like Tonic
+            g.FillRectangle(Surface.Brush(Theme.Nav), 0, 0, NavW, ClientSize.Height);
+
+            // Subtle vertical divider on Light as well as OLED, while keeping top 1px hairline exact
             if (!Theme.Hairline.IsEmpty)
             {
-                g.SmoothingMode = SmoothingMode.None;   // a crisp 1px line, not two half-tone rows
-                using (var b = new SolidBrush(Theme.Hairline))
-                {
-                    g.FillRectangle(b, 0, 0, ClientSize.Width, Math.Max(1, S(1)));
-                    if (Theme.Mode == ThemeMode.Oled) g.FillRectangle(b, NavW - 1, 0, 1, ClientSize.Height);
-                }
+                g.SmoothingMode = SmoothingMode.None;
+                var hb = Surface.Brush(Theme.Hairline);
+                g.FillRectangle(hb, 0, 0, ClientSize.Width, Math.Max(1, S(1)));
+                if (Theme.Mode == ThemeMode.Oled || Theme.IsLight)
+                    g.FillRectangle(hb, NavW - 1, 0, 1, ClientSize.Height);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
             }
 
             float ef = ExpandFrac;
             var lr = LogoRect();
-            if (downLogo) Theme.Fill(g, lr, Theme.CardHover, S(7));
-            else if (hoverLogo) Theme.Fill(g, lr, Theme.NavHover, S(7));
+            float logoHov = Motion.Tween(this, "logoHov", hoverLogo ? 1f : 0f, 125f);
+            float logoPr = Motion.Tween(this, "logoPr", downLogo ? 1f : 0f, 80f);
+            if (logoHov > 0.02f || logoPr > 0.02f)
+            {
+                Color hc = Theme.Mix(Theme.NavHover, Theme.CardHover, logoPr);
+                Theme.Fill(g, new RectangleF(lr.X, lr.Y + logoPr * 0.8f * s, lr.Width, lr.Height), Color.FromArgb((int)Math.Round(255 * Math.Max(logoHov, logoPr)), hc), S(7));
+            }
             float glyphCollapsedX = lr.X + (lr.Width - S(28)) / 2f;
             float glyphExpandedX = lr.X + S(4);
             float glyphX = glyphCollapsedX + (glyphExpandedX - glyphCollapsedX) * ef;
-            Theme.DrawGlyph(g, new RectangleF(glyphX, lr.Y + (lr.Height - S(28)) / 2f, S(28), S(28)), Theme.GlyphColor, false);
+            Theme.DrawGlyph(g, new RectangleF(glyphX, lr.Y + (lr.Height - S(28)) / 2f + logoPr * 0.7f * s, S(28), S(28)), Theme.GlyphColor, false);
 
             var labelClip = new Rectangle(0, 0, Math.Max(0, NavW - S(8)), ClientSize.Height);
-            // PreserveGraphicsClipping: without it TextRenderer ignores SetClip and names spill past the sliding sidebar
             const TextFormatFlags clipFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
 
             if (ef > 0.08f)
@@ -911,26 +1259,44 @@ namespace Echoa
                 g.Restore(st);
             }
 
+            // Hover tint on inactive nav items
+            for (int i = 0; i < pages.Length; i++)
+            {
+                if (i == page) continue;
+                float nh = Motion.Tween(this, "nh" + i, i == hoverNav ? 1f : 0f, 120f);
+                if (nh > 0.02f)
+                    Theme.Fill(g, NavRect(i), Color.FromArgb((int)Math.Round(255 * nh), Theme.NavHover), S(7));
+            }
+
+            // Single spring-gliding active sidebar pill + left luminous accent bar
+            int activeIdx = Math.Max(0, page);
+            var activeTarget = NavRect(activeIdx);
+            float pillY = Motion.Spring(this, "navPillY", activeTarget.Y, 34f);
+            float activePress = Motion.Tween(this, "navPr", downNav == activeIdx ? 1f : 0f, 80f);
+            var pillR = new RectangleF(activeTarget.X, pillY + activePress * 0.6f * s, activeTarget.Width, activeTarget.Height);
+            Surface.DrawCard(g, pillR, Theme.Card, S(7), s, 1.0f, shadow: Theme.IsLight);
+            var accentBar = new RectangleF(pillR.X + S(2), pillR.Y + S(8), S(3), pillR.Height - S(16));
+            Surface.DrawAccentFill(g, accentBar, Theme.Accent, S(1.5f), s);
+
+            // Icons + labels on top of gliding pill
             for (int i = 0; i < pages.Length; i++)
             {
                 var r = NavRect(i);
-                bool sel = i == page;
-                if (sel) { Theme.Fill(g, r, Theme.Card, S(7)); Ux.Edge(g, r, S(7), s); }
-                else if (i == hoverNav) Theme.Fill(g, r, Theme.NavHover, S(7));
-                if (sel) Theme.Fill(g, new RectangleF(r.X + S(2), r.Y + S(8), S(3), r.Height - S(16)), Theme.Accent, S(1.5f));
-
+                bool sel = i == activeIdx;
+                float pr = downNav == i ? 0.7f * s : 0f;
                 float iconCollapsedX = r.X + (r.Width - S(22)) / 2f;
                 float iconExpandedX = r.X + S(10);
                 int iconX = (int)Math.Round(iconCollapsedX + (iconExpandedX - iconCollapsedX) * ef);
-                var ir = new Rectangle(iconX, r.Y, S(22), r.Height);
-                if (navGlyphs[i] == null) Icons.Listen(g, new RectangleF(ir.X + S(2), ir.Y + (ir.Height - S(18)) / 2f, S(18), S(18)), sel ? Theme.AccentText : Theme.Sub);
-                else TextRenderer.DrawText(g, navGlyphs[i], fNavIcon, ir, sel ? Theme.AccentText : Theme.Sub, Ux.C);
+                var ir = new Rectangle(iconX, r.Y + (int)Math.Round(pr), S(22), r.Height);
+                Color iconCol = sel ? Theme.AccentText : i == hoverNav ? Theme.Text : Theme.Sub;
+                if (navGlyphs[i] == null) Icons.Listen(g, new RectangleF(ir.X + S(2), ir.Y + (ir.Height - S(18)) / 2f, S(18), S(18)), iconCol);
+                else TextRenderer.DrawText(g, navGlyphs[i], fNavIcon, ir, iconCol, Ux.C);
 
                 if (ef > 0.08f)
                 {
                     var st = g.Save();
                     g.SetClip(labelClip);
-                    TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(36), r.Y, ExpandedNavW - S(60), r.Height), sel ? Theme.Text : Theme.Sub, clipFlags);
+                    TextRenderer.DrawText(g, pages[i], sel ? fNavSemi : fNav, new Rectangle(r.X + S(36), r.Y + (int)Math.Round(pr), ExpandedNavW - S(60), r.Height), sel || i == hoverNav ? Theme.Text : Theme.Sub, clipFlags);
                     g.Restore(st);
                 }
             }
@@ -958,10 +1324,10 @@ namespace Echoa
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (hoverLogo || downLogo || hoverNav >= 0)
+            if (hoverLogo || downLogo || hoverNav >= 0 || downNav >= 0)
             {
                 hoverLogo = downLogo = false;
-                hoverNav = -1;
+                hoverNav = downNav = -1;
                 Cursor = Cursors.Default;
                 UpdateSidebarTooltip();
                 Invalidate(NavStrip(S(4)));
@@ -978,12 +1344,21 @@ namespace Echoa
                 Invalidate(LogoRect());
                 return;
             }
-            for (int i = 0; i < pages.Length; i++) if (NavRect(i).Contains(e.Location)) { ShowPage(i); return; }
+            for (int i = 0; i < pages.Length; i++)
+            {
+                if (NavRect(i).Contains(e.Location))
+                {
+                    downNav = i;
+                    ShowPage(i);
+                    return;
+                }
+            }
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (downNav >= 0) { downNav = -1; Invalidate(NavStrip(S(4))); }
             if (!downLogo) return;
             downLogo = false;
             if (e.Button == MouseButtons.Left && LogoRect().Contains(e.Location))
@@ -996,12 +1371,11 @@ namespace Echoa
 
         static void RefreshAll(Control c) { c.Invalidate(); foreach (Control k in c.Controls) RefreshAll(k); }
 
-        // ------------------------------------------------------------ theme: Dark / OLED / Light, switched live
         Segmented themePick;
 
-        // Theme.SetMode has already run; `from` is the palette the controls were coloured with
         public void ApplyTheme(Palette from, Color accentBefore)
         {
+            FinishPageTransition();
             if (themePick != null) themePick.Index = (int)Theme.Mode;
             if (from != Theme.P) Recolour(this, from, accentBefore);
             if (IsHandleCreated) Theme.ApplyTitleBar(Handle);
@@ -1009,8 +1383,6 @@ namespace Echoa
             RefreshAll(this);
         }
 
-        // read every control's colours first, then set them: a child that inherits its parent's colour
-        // would otherwise read the parent's new colour and remap it a second time
         static void Recolour(Control root, Palette from, Color accentBefore)
         {
             var all = new List<Tuple<Control, Color, Color>>();
@@ -1023,7 +1395,6 @@ namespace Echoa
             }
         }
 
-        // for the offscreen layout check
-        public void ShowPageForTest(int i) => ShowPage(i);
+        public void ShowPageForTest(int i) => ShowPage(i, animate: false);
     }
 }

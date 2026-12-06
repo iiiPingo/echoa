@@ -56,7 +56,7 @@ namespace Echoa
                 foreach (var f in PaletteColours())
                     Check(!((Color)f.GetValue(p)).IsEmpty, p.Mode + " has no " + f.Name);
             Check(Palette.Oled.Bg.ToArgb() == Color.Black.ToArgb(), "OLED is pure black");
-            Check(Palette.Light.Text.GetBrightness() < 0.2f && Palette.Light.Bg.GetBrightness() > 0.9f, "Light is dark text on light");
+            Check(Palette.Light.Text.GetBrightness() < 0.2f && Palette.Light.Bg.GetBrightness() > 0.85f, "Light is warm dark ink on soft beige");
         }
 
         static void ThemeRemap()

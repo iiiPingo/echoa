@@ -35,11 +35,11 @@ namespace Echoa
         public static Color MenuBack => P.MenuBack;
         public static Color MenuHi => P.MenuHi;
         public static Color MenuSep => P.MenuSep;
-        // drawn on an accent fill: always dark, every accent is bright
-        public static readonly Color Ink = Color.FromArgb(20, 20, 20);
-        public static readonly Color KnobOn = Color.FromArgb(24, 24, 24);   // a switched-on toggle's knob
-        // accent used as text or a thin glyph: darker on Light so it stays readable on white
-        public static Color AccentText => IsLight ? Mix(Accent, Color.Black, 0.45f) : Accent;
+        // drawn on an accent fill: contrast-checked dark or light ink across all presets and custom colours
+        public static Color Ink => Surface.InkOnAccent(Accent);
+        public static readonly Color KnobOn = Color.FromArgb(252, 250, 247);   // tactile ivory-white knob on iOS-style toggle
+        // accent used as text or a thin glyph: contrast-safe across Dark, OLED, and warm Light
+        public static Color AccentText => Surface.ReadableAccentText(Accent, Mode, Card);
         // the logo glyph alone (no tile) at the top of the sidebar: white, or the text colour on Light
         public static Color GlyphColor => IsLight ? Text : Color.White;
 
@@ -85,12 +85,12 @@ namespace Echoa
                 switch (Mode)
                 {
                     case ThemeMode.Oled: cap = 0x000000; border = ColorRef(Hairline); break;   // black caption, #1F1F24 outline
-                    case ThemeMode.Light: cap = 0x00F3F3F3; border = 0x00E0E0E0; break;
+                    case ThemeMode.Light: cap = ColorRef(Bg); border = ColorRef(Border); break; // warm beige #EAE5DC caption, #D6CFC3 border
                     default: cap = ColorRef(Nav); border = unchecked((int)0xFFFFFFFF); break;   // Dark: as before, system border
                 }
                 Native.DwmSetWindowAttribute(h, 35, ref cap, 4);      // DWMWA_CAPTION_COLOR
                 Native.DwmSetWindowAttribute(h, 34, ref border, 4);   // DWMWA_BORDER_COLOR
-                int text = IsLight ? 0x001B1B1B : unchecked((int)0xFFFFFFFF);   // DWMWA_TEXT_COLOR: dark on Light, default otherwise
+                int text = IsLight ? ColorRef(Text) : unchecked((int)0xFFFFFFFF);   // DWMWA_TEXT_COLOR: warm ink on Light, default otherwise
                 Native.DwmSetWindowAttribute(h, 36, ref text, 4);
             }
             catch { }
@@ -210,17 +210,18 @@ namespace Echoa
         public static void Fill(Graphics g, RectangleF r, Color c, float rad)
         {
             if (r.Width < 1 || r.Height < 1) return;
-            using (var p = Round(r, rad)) using (var b = new SolidBrush(c)) g.FillPath(b, p);
+            using (var p = Surface.RoundPath(r, rad)) g.FillPath(Surface.Brush(c), p);
         }
 
         public static void Stroke(Graphics g, RectangleF r, Color c, float rad, float w = 1)
         {
-            using (var p = Round(r, rad)) using (var pen = new Pen(c, w)) g.DrawPath(pen, p);
+            if (r.Width < 1 || r.Height < 1) return;
+            using (var p = Surface.RoundPath(r, rad)) g.DrawPath(Surface.PenOf(c, w), p);
         }
 
         public static void Disc(Graphics g, PointF c, float r, Color col)
         {
-            using (var b = new SolidBrush(col)) g.FillEllipse(b, c.X - r, c.Y - r, 2 * r, 2 * r);
+            g.FillEllipse(Surface.Brush(col), c.X - r, c.Y - r, 2 * r, 2 * r);
         }
 
         // ---------------------------------------------------------------- logo: drop + two sound waves
@@ -312,15 +313,15 @@ namespace Echoa
             Shadow = Color.FromArgb(0, 0, 0, 0), MenuBack = H(0x0D0D10), MenuHi = H(0x1C1C21), MenuSep = H(0x1F1F24),
         };
 
-        // Minibar's Light (Windows 11 Fluent light): #F3F3F3 canvas, white raised surfaces, #E0E0E0 hairlines
+        // Warm stone/beige editorial Light: #EAE5DC canvas, #E2DCD1 nav, #F4F0E8 elevated cards, #D6CFC3 warm hairlines
         public static readonly Palette Light = new Palette
         {
             Mode = ThemeMode.Light,
-            Bg = H(0xF3F3F3), Nav = H(0xF3F3F3), Card = H(0xFFFFFF), CardSoft = H(0xFAFAFA), CardHi = H(0xF5F5F5), CardHover = H(0xEBEBEB),
-            RowIdle = H(0xF8F8F8), NavHover = H(0xEAEAEA),
-            Field = H(0xFFFFFF), Chip = H(0xEFEFEF), Border = H(0xE0E0E0), Hairline = H(0xE0E0E0),
-            Text = H(0x1B1B1B), Sub = H(0x5C5C5C), Dim = H(0x767676), Track = H(0xC8C8C8), ThumbOuter = H(0xFFFFFF), ThumbEdge = H(0xCCCCCC), Red = H(0xC42B1C),
-            Shadow = Color.FromArgb(18, 0, 0, 0), MenuBack = H(0xFFFFFF), MenuHi = H(0xF0F0F0), MenuSep = H(0xE0E0E0),
+            Bg = H(0xEAE5DC), Nav = H(0xE2DCD1), Card = H(0xF4F0E8), CardSoft = H(0xEFEAE0), CardHi = H(0xEFEAE0), CardHover = H(0xE4DED2),
+            RowIdle = H(0xEFEAE0), NavHover = H(0xDAD3C5),
+            Field = H(0xF4F0E8), Chip = H(0xE6E0D4), Border = H(0xD6CFC3), Hairline = H(0xD6CFC3),
+            Text = H(0x1E1B18), Sub = H(0x6B6359), Dim = H(0x7A7166), Track = H(0xCFC7B9), ThumbOuter = H(0xFCF9F4), ThumbEdge = H(0xC6BCAE), Red = H(0xC42B1C),
+            Shadow = Color.FromArgb(24, 30, 24, 16), MenuBack = H(0xF4F0E8), MenuHi = H(0xE6E0D4), MenuSep = H(0xD6CFC3),
         };
 
         public static Palette For(ThemeMode m) => m == ThemeMode.Oled ? Oled : m == ThemeMode.Light ? Light : Dark;
@@ -467,6 +468,15 @@ namespace Echoa
         public override Color CheckPressedBackground => Hi;
     }
 
+    sealed class BufferedMenuStrip : ContextMenuStrip
+    {
+        public BufferedMenuStrip()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+            DoubleBuffered = true;
+        }
+    }
+
     static class Menus
     {
         // Windows 11 can round any popup itself; Windows 10 keeps the square menu
@@ -474,8 +484,16 @@ namespace Echoa
 
         public static ContextMenuStrip Make(Font font)
         {
-            var m = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = font, ShowImageMargin = true, ShowCheckMargin = false };
+            var renderer = new RoundRenderer();
+            var m = new BufferedMenuStrip { Renderer = renderer, Font = font, ShowImageMargin = true, ShowCheckMargin = false };
             m.Padding = new Padding(4, 5, 4, 5);
+            m.ItemAdded += (o, e) =>
+            {
+                e.Item.MouseEnter += (s2, e2) => m.Invalidate();
+                e.Item.MouseLeave += (s2, e2) => m.Invalidate();
+            };
+            m.Opened += (o, e) => renderer.Reset();
+            m.Closed += (o, e) => { renderer.Reset(); Motion.StopForWindow(m); };
             if (Win11)
             {
                 m.DropShadowEnabled = false;          // the old square shadow; DWM draws a rounded one
@@ -490,16 +508,76 @@ namespace Echoa
             try
             {
                 int round = 2; Native.DwmSetWindowAttribute(h, 33, ref round, 4);        // rounded corners
+                int dark = Theme.IsLight ? 0 : 1; Native.DwmSetWindowAttribute(h, 20, ref dark, 4);
                 int border = Theme.ColorRef(Theme.Border);
-                Native.DwmSetWindowAttribute(h, 34, ref border, 4);                      // thin border in our grey
+                Native.DwmSetWindowAttribute(h, 34, ref border, 4);                      // thin border in our palette
             }
             catch { }
         }
     }
 
-    class DarkRenderer : ToolStripProfessionalRenderer
+    // Spring-gliding rounded hover pill menu renderer across Dark, OLED, and warm Light.
+    class RoundRenderer : ToolStripProfessionalRenderer
     {
-        public DarkRenderer() : base(new DarkColors()) { RoundedEdges = false; }
+        bool seeded;
+        float lastY, lastH;
+
+        public RoundRenderer() : base(new DarkColors()) { RoundedEdges = false; }
+
+        public void Reset() => seeded = false;
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.MenuBack);
+            if (!(e.ToolStrip is ToolStripDropDown strip)) return;
+
+            ToolStripItem sel = null;
+            foreach (ToolStripItem it in strip.Items)
+            {
+                if (it.Selected && it.Enabled && !(it is ToolStripSeparator)) { sel = it; break; }
+            }
+
+            if (sel != null)
+            {
+                float targetY = sel.Bounds.Y + 1f;
+                float targetH = Math.Max(4f, sel.Bounds.Height - 2f);
+                if (!seeded)
+                {
+                    seeded = true;
+                    lastY = Motion.StartTween(strip, "menuY_seed", targetY, targetY, 1f);
+                    lastY = targetY;
+                    lastH = targetH;
+                    Motion.Spring(strip, "menuY", targetY, 40f);
+                    Motion.Spring(strip, "menuH", targetH, 40f);
+                }
+                lastY = Motion.Spring(strip, "menuY", targetY, 40f);
+                lastH = Motion.Spring(strip, "menuH", targetH, 40f);
+            }
+
+            float alpha = Motion.Tween(strip, "menuA", sel != null ? 1f : 0f, 115f);
+            if (!seeded || alpha <= 0.02f || strip.Width <= 8) return;
+
+            var old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var pill = new RectangleF(3f, lastY, strip.Width - 6f, Math.Max(4f, lastH));
+            Color hi = Color.FromArgb((int)Math.Round(255 * alpha), Theme.MenuHi);
+            Color topHi = Theme.IsLight
+                ? Color.FromArgb((int)Math.Round(210 * alpha), 252, 249, 244)
+                : Color.FromArgb((int)Math.Round(24 * alpha), 255, 255, 255);
+
+            using (var path = Surface.RoundPath(pill, 6f))
+            {
+                g.FillPath(Surface.Brush(hi), path);
+                var st = g.Save();
+                g.SetClip(new RectangleF(pill.X, pill.Y, pill.Width, Math.Min(8f, pill.Height * 0.5f)), CombineMode.Intersect);
+                var rim = new RectangleF(pill.X + 0.5f, pill.Y + 0.5f, pill.Width - 1f, pill.Height - 1f);
+                using (var rp = Surface.RoundPath(rim, 5.5f))
+                    g.DrawPath(Surface.PenOf(topHi, 1f), rp);
+                g.Restore(st);
+            }
+            g.SmoothingMode = old;
+        }
 
         // on Windows 11 the window itself is rounded with a DWM border, so skip the square one
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
@@ -508,25 +586,19 @@ namespace Echoa
             base.OnRenderToolStripBorder(e);
         }
 
-        // hover: a rounded pill inset from the edges, like Windows 11 menus
+        // single gliding pill is rendered in OnRenderToolStripBackground above
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
         {
-            if (!(e.ToolStrip is ToolStripDropDown) || !e.Item.Selected || !e.Item.Enabled) { if (!(e.ToolStrip is ToolStripDropDown)) base.OnRenderMenuItemBackground(e); return; }
-            var g = e.Graphics;
-            var r = new Rectangle(2, 1, e.Item.Width - 4, e.Item.Height - 2);
-            var old = g.SmoothingMode;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var path = new System.Drawing.Drawing2D.GraphicsPath())
-            using (var b = new SolidBrush(Theme.MenuHi))
-            {
-                int d = 8;
-                path.AddArc(r.X, r.Y, d, d, 180, 90); path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-                path.CloseFigure();
-                g.FillPath(b, path);
-            }
-            g.SmoothingMode = old;
+            if (!(e.ToolStrip is ToolStripDropDown)) base.OnRenderMenuItemBackground(e);
         }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            var g = e.Graphics;
+            int y = e.Item.Height / 2;
+            g.DrawLine(Surface.PenOf(Theme.MenuSep, 1f), 8, y, e.Item.Width - 8, y);
+        }
+
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
             e.TextColor = e.Item.Enabled ? (e.Item is ToolStripMenuItem mi && mi.ShortcutKeyDisplayString == e.Text ? Theme.Dim : Theme.Text) : Theme.Dim;
@@ -544,4 +616,6 @@ namespace Echoa
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }
+
+    class DarkRenderer : RoundRenderer { }
 }
