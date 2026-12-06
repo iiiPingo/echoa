@@ -83,16 +83,22 @@ namespace Echoa
         {
             try
             {
-                // Verify exact warm Light-beige palette hexes
+                // Verify exact warm sand Light palette hexes
                 var l = Palette.Light;
-                Check(Theme.Hex(l.Bg) == "#EAE5DC", "Light Bg " + Theme.Hex(l.Bg));
-                Check(Theme.Hex(l.Nav) == "#E2DCD1", "Light Nav " + Theme.Hex(l.Nav));
-                Check(Theme.Hex(l.Card) == "#F4F0E8", "Light Card " + Theme.Hex(l.Card));
-                Check(Theme.Hex(l.CardHi) == "#EFEAE0", "Light CardHi " + Theme.Hex(l.CardHi));
-                Check(Theme.Hex(l.Border) == "#D6CFC3", "Light Border " + Theme.Hex(l.Border));
-                Check(Theme.Hex(l.Hairline) == "#D6CFC3", "Light Hairline " + Theme.Hex(l.Hairline));
-                Check(Theme.Hex(l.Text) == "#1E1B18", "Light Text " + Theme.Hex(l.Text));
-                Check(Theme.Hex(l.Sub) == "#6B6359", "Light Sub " + Theme.Hex(l.Sub));
+                Check(Theme.Hex(l.Bg) == "#D8D0C3", "Light Bg " + Theme.Hex(l.Bg));
+                Check(Theme.Hex(l.Nav) == "#CEC5B6", "Light Nav " + Theme.Hex(l.Nav));
+                Check(Theme.Hex(l.Card) == "#E5DED2", "Light Card " + Theme.Hex(l.Card));
+                Check(Theme.Hex(l.CardHi) == "#DED6C8", "Light CardHi " + Theme.Hex(l.CardHi));
+                Check(Theme.Hex(l.Chip) == "#CFC6B7", "Light Chip " + Theme.Hex(l.Chip));
+                Check(Theme.Hex(l.CardHover) == "#C6BCA9", "Light CardHover " + Theme.Hex(l.CardHover));
+                Check(Theme.Hex(l.Track) == "#BFB6A7", "Light Track " + Theme.Hex(l.Track));
+                Check(Theme.Hex(l.Border) == "#BEB4A4", "Light Border " + Theme.Hex(l.Border));
+                Check(Theme.Hex(l.Hairline) == "#BEB4A4", "Light Hairline " + Theme.Hex(l.Hairline));
+                Check(Theme.Hex(l.Text) == "#1A1714", "Light Text " + Theme.Hex(l.Text));
+                Check(Theme.Hex(l.Sub) == "#574F46", "Light Sub " + Theme.Hex(l.Sub));
+                Check(Theme.Hex(l.MenuBack) == "#E5DED2", "Light MenuBack " + Theme.Hex(l.MenuBack));
+                Check(Theme.Hex(l.MenuHi) == "#CFC6B7", "Light MenuHi " + Theme.Hex(l.MenuHi));
+                Check(Theme.Hex(l.MenuSep) == "#BEB4A4", "Light MenuSep " + Theme.Hex(l.MenuSep));
 
                 var testAccents = Theme.Presets.Concat(new[]
                 {
@@ -105,6 +111,7 @@ namespace Echoa
                     Theme.SetMode(mode);
                     Check(Surface.ContrastRatio(Theme.Text, Theme.Bg) >= 10.0, mode + " primary text contrast on Bg");
                     Check(Surface.ContrastRatio(Theme.Text, Theme.Card) >= 10.0, mode + " primary text contrast on Card");
+                    Check(Surface.ContrastRatio(Theme.Sub, Theme.Bg) >= 4.5, mode + " muted Sub contrast on Bg: " + Surface.ContrastRatio(Theme.Sub, Theme.Bg));
                     Check(Surface.ContrastRatio(Theme.Sub, Theme.Card) >= 4.5, mode + " muted Sub contrast on Card: " + Surface.ContrastRatio(Theme.Sub, Theme.Card));
 
                     foreach (var acc in testAccents)
@@ -112,8 +119,10 @@ namespace Echoa
                         Theme.SetAccent(acc);
                         double inkRatio = Surface.ContrastRatio(acc, Theme.Ink);
                         Check(inkRatio >= 4.2, mode + " InkOnAccent contrast for " + Theme.Hex(acc) + " was " + inkRatio);
-                        double textRatio = Surface.ContrastRatio(Theme.AccentText, Theme.Card);
-                        Check(textRatio >= 3.2, mode + " AccentText contrast for " + Theme.Hex(acc) + " was " + textRatio);
+                        double textRatioCard = Surface.ContrastRatio(Theme.AccentText, Theme.Card);
+                        Check(textRatioCard >= 3.2, mode + " AccentText contrast on Card for " + Theme.Hex(acc) + " was " + textRatioCard);
+                        double textRatioBg = Surface.ContrastRatio(Theme.AccentText, Theme.Bg);
+                        Check(textRatioBg >= 3.2, mode + " AccentText contrast on Bg for " + Theme.Hex(acc) + " was " + textRatioBg);
                     }
                 }
             }

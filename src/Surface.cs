@@ -160,9 +160,9 @@ namespace Echoa
             Color top, bottom;
             if (Theme.IsLight)
             {
-                Color warmPeak = Color.FromArgb(252, 249, 244); // #FCF9F4
-                top = Theme.Mix(baseFill, warmPeak, 0.42f * Math.Min(1f, elevation));
-                bottom = Theme.Mix(baseFill, Color.FromArgb(226, 220, 209), 0.12f * Math.Min(1f, elevation));
+                Color warmPeak = Color.FromArgb(242, 237, 228); // #F2EDE4
+                top = Theme.Mix(baseFill, warmPeak, 0.30f * Math.Min(1f, elevation));
+                bottom = Theme.Mix(baseFill, Color.FromArgb(206, 197, 182), 0.14f * Math.Min(1f, elevation)); // #CEC5B6
             }
             else if (Theme.Mode == ThemeMode.Oled)
             {
@@ -183,7 +183,7 @@ namespace Echoa
             {
                 var inner = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f);
                 Color rimColor = Theme.IsLight
-                    ? Color.FromArgb((int)Math.Round(210 * Math.Min(1f, elevation)), 252, 249, 244) // #FCF9F4
+                    ? Color.FromArgb((int)Math.Round(115 * Math.Min(1f, elevation)), 242, 237, 228) // #F2EDE4 at ~45% alpha
                     : Color.FromArgb((int)Math.Round((Theme.Mode == ThemeMode.Oled ? 24 : 20) * Math.Min(1f, elevation)), 255, 255, 255);
                 float clipH = Math.Max(2f, Math.Min(rad + 2f * s, r.Height * 0.45f));
                 var st = g.Save();
@@ -193,7 +193,7 @@ namespace Echoa
                 g.Restore(st);
             }
 
-            // Crisp hairline border on OLED (#1F1F24) and Light (#D6CFC3), subtle low-alpha border on Dark when elevated > 1
+            // Crisp hairline border on OLED (#1F1F24) and Light (#BEB4A4), subtle low-alpha border on Dark when elevated > 1
             if (!Theme.Hairline.IsEmpty)
             {
                 var edgeR = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f);

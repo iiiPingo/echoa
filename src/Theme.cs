@@ -85,7 +85,7 @@ namespace Echoa
                 switch (Mode)
                 {
                     case ThemeMode.Oled: cap = 0x000000; border = ColorRef(Hairline); break;   // black caption, #1F1F24 outline
-                    case ThemeMode.Light: cap = ColorRef(Bg); border = ColorRef(Border); break; // warm beige #EAE5DC caption, #D6CFC3 border
+                    case ThemeMode.Light: cap = ColorRef(Bg); border = ColorRef(Border); break; // warm sand #D8D0C3 caption, #BEB4A4 border
                     default: cap = ColorRef(Nav); border = unchecked((int)0xFFFFFFFF); break;   // Dark: as before, system border
                 }
                 Native.DwmSetWindowAttribute(h, 35, ref cap, 4);      // DWMWA_CAPTION_COLOR
@@ -313,15 +313,15 @@ namespace Echoa
             Shadow = Color.FromArgb(0, 0, 0, 0), MenuBack = H(0x0D0D10), MenuHi = H(0x1C1C21), MenuSep = H(0x1F1F24),
         };
 
-        // Warm stone/beige editorial Light: #EAE5DC canvas, #E2DCD1 nav, #F4F0E8 elevated cards, #D6CFC3 warm hairlines
+        // Warm sand/stone beige editorial Light: #D8D0C3 canvas, #CEC5B6 nav, #E5DED2 elevated cards, #BEB4A4 warm hairlines
         public static readonly Palette Light = new Palette
         {
             Mode = ThemeMode.Light,
-            Bg = H(0xEAE5DC), Nav = H(0xE2DCD1), Card = H(0xF4F0E8), CardSoft = H(0xEFEAE0), CardHi = H(0xEFEAE0), CardHover = H(0xE4DED2),
-            RowIdle = H(0xEFEAE0), NavHover = H(0xDAD3C5),
-            Field = H(0xF4F0E8), Chip = H(0xE6E0D4), Border = H(0xD6CFC3), Hairline = H(0xD6CFC3),
-            Text = H(0x1E1B18), Sub = H(0x6B6359), Dim = H(0x7A7166), Track = H(0xCFC7B9), ThumbOuter = H(0xFCF9F4), ThumbEdge = H(0xC6BCAE), Red = H(0xC42B1C),
-            Shadow = Color.FromArgb(24, 30, 24, 16), MenuBack = H(0xF4F0E8), MenuHi = H(0xE6E0D4), MenuSep = H(0xD6CFC3),
+            Bg = H(0xD8D0C3), Nav = H(0xCEC5B6), Card = H(0xE5DED2), CardSoft = H(0xDED6C8), CardHi = H(0xDED6C8), CardHover = H(0xC6BCA9),
+            RowIdle = H(0xDED6C8), NavHover = H(0xC6BCA9),
+            Field = H(0xE5DED2), Chip = H(0xCFC6B7), Border = H(0xBEB4A4), Hairline = H(0xBEB4A4),
+            Text = H(0x1A1714), Sub = H(0x574F46), Dim = H(0x665E54), Track = H(0xBFB6A7), ThumbOuter = H(0xF2EDE4), ThumbEdge = H(0xAFA594), Red = H(0xC42B1C),
+            Shadow = Color.FromArgb(26, 26, 20, 14), MenuBack = H(0xE5DED2), MenuHi = H(0xCFC6B7), MenuSep = H(0xBEB4A4),
         };
 
         public static Palette For(ThemeMode m) => m == ThemeMode.Oled ? Oled : m == ThemeMode.Light ? Light : Dark;
@@ -563,7 +563,7 @@ namespace Echoa
             var pill = new RectangleF(3f, lastY, strip.Width - 6f, Math.Max(4f, lastH));
             Color hi = Color.FromArgb((int)Math.Round(255 * alpha), Theme.MenuHi);
             Color topHi = Theme.IsLight
-                ? Color.FromArgb((int)Math.Round(210 * alpha), 252, 249, 244)
+                ? Color.FromArgb((int)Math.Round(115 * alpha), 242, 237, 228)
                 : Color.FromArgb((int)Math.Round(24 * alpha), 255, 255, 255);
 
             using (var path = Surface.RoundPath(pill, 6f))
