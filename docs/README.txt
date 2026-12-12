@@ -1,6 +1,13 @@
 Echoa 1.9.2: volume mixer for the tray (formerly Sip)
 =====================================================
 
+NEW IN 1.10.0
+- New premium look: a gradient background with a soft accent glow in Dark, OLED and Light, glass cards, and sharp drawn icons.
+- Settings are now equal, centred cards, with a new Size setting (90, 100, 115 or 130 percent).
+- The Devices page shows details on a card, and the active bars have a soft glow.
+- Focus outlines show only when you move with Tab or the arrow keys.
+- Echoa follows Minibar's Apply theme to all apps.
+
 NEW IN 1.9.2
 - Crisp vector Shazam logo for the song-finder button in the Now Playing strip, scaled cleanly across
   Dark, OLED and Light themes.
