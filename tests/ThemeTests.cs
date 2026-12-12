@@ -18,9 +18,9 @@ namespace Echoa
             T("theme: OLED and Light set every colour", ThemeComplete);
             T("theme: roles carry over when switching", ThemeRemap);
             T("theme: accent text darkens only on Light", ThemeAccentText);
-            UI("theme: the main window recolours live and comes back exactly", ThemeLiveWindow);
+            T("theme: the main window recolours live and comes back exactly", ThemeLiveWindow);
             UI("theme: the flyout follows the theme", ThemeLiveFlyout);
-            UI("theme: OLED and Light draw a hairline under the title bar", ThemeHairline);
+            T("theme: OLED and Light draw a hairline under the title bar", ThemeHairline);
             Theme.SetMode(ThemeMode.Dark);
         }
 
@@ -102,7 +102,9 @@ namespace Echoa
                     Check(w.BackColor == Theme.Bg, m + ": window");
                     AllNative(w, c =>
                     {
-                        Check(c.BackColor == Theme.Bg || c.BackColor == Theme.Field, m + ": " + c.GetType().Name + " back " + c.BackColor);
+                        // 2.0: controls on a Settings or Devices card take the card's colour (their own back is the glass key)
+                        bool onCard = c.Parent is CardPanel || c is CardPanel;
+                        Check(c.BackColor == Theme.Bg || c.BackColor == Theme.Field || (onCard && c.BackColor == Theme.Card), m + ": " + c.GetType().Name + " back " + c.BackColor);
                         if (c is Label || c is TextBox) Check(c.ForeColor == Theme.Text || c.ForeColor == Theme.Sub || c.ForeColor == Theme.Dim, m + ": " + c.GetType().Name + " text " + c.ForeColor);
                     });
                     Check(Settings.Parse(h.S.Serialize().ToArray()).Theme == Theme.ModeName(m), m + ": saved");
@@ -292,6 +294,17 @@ namespace Echoa
                 zw.Dispose(); zp.Dispose();
             }
             Theme.Zoom = 1f; h.S.Zoom = 100;
+            // the smallest window, where layouts run out of room first: Devices and Settings, in OLED
+            h.SetTheme(ThemeMode.Oled);
+            var mw = Window(h, "Settings", null);
+            mw.Size = mw.MinimumSize;
+            foreach (var pg in new[] { 1, 4 })
+            {
+                mw.ShowPageForTest(pg); Pump(400);
+                using (var b = SnapWindow(mw)) b.Save(Path.Combine(dir, "oled-min-" + (pg == 1 ? "Devices" : "Settings") + ".png"));
+            }
+            mw.Dispose();
+            h.SetTheme(ThemeMode.Dark);
             Console.WriteLine("rendered to " + dir);
         }
     }

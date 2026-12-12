@@ -71,6 +71,26 @@ namespace Echoa
             finally { g.Restore(st); g.SmoothingMode = keepS; g.PixelOffsetMode = keepP; }
         }
 
+        // a + or a − drawn as solid bars snapped to whole pixels, centred exactly on the point it is given, so it never sits
+        // a pixel off inside a round button the way a font's + or a stroked path can
+        public static void PlusMinus(Graphics g, PointF centre, float arm, float weight, Color color, bool plus)
+        {
+            var keepS = g.SmoothingMode; var keepP = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.None; g.PixelOffsetMode = PixelOffsetMode.Half;
+            try
+            {
+                int w = Math.Max(1, (int)Math.Round(weight)), len = Math.Max(w + 2, (int)Math.Round(arm * 2f));
+                if ((len - w) % 2 != 0) len++;                     // equal arms each side of the cross bar
+                int x = (int)Math.Round(centre.X - len / 2f), y = (int)Math.Round(centre.Y - w / 2f);
+                using (var b = new SolidBrush(color))
+                {
+                    g.FillRectangle(b, x, y, len, w);
+                    if (plus) g.FillRectangle(b, x + (len - w) / 2, y - (len - w) / 2, w, len);
+                }
+            }
+            finally { g.SmoothingMode = keepS; g.PixelOffsetMode = keepP; }
+        }
+
         // a drop-in for TextRenderer.DrawText(g, glyph, iconFont, r, color, flags): the drawing when there is one, else the font
         public static void Glyph(Graphics g, string glyph, Font f, Rectangle r, Color color, TextFormatFlags flags = Ux.C)
         {

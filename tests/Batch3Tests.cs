@@ -15,7 +15,7 @@ namespace Echoa
         {
             UI("#6 flyout keeps its taskbar edge when Now Playing arrives", FlyoutEdge);
             UI("#7 dropdown redraws for the newly picked device", DropdownRedraw);
-            UI("#8 Devices page fits at the smallest window", DevicesFit);
+            T("#8 Devices page fits at the smallest window", DevicesFit);
             UI("#9 every microphone can be scrolled to", MicsScroll);
             UI("#9 the slider still changes volume in a long list", MicsSliderInLongList);
             UI("#16 a maximized window comes back maximized", MaximizedBack);
@@ -56,15 +56,29 @@ namespace Echoa
         static void DevicesFit()
         {
             var w = Window(Host(), "Devices", "A");
-            w.ClientSize = new Size(100, 100);   // Windows stops it at the minimum size
+            w.Size = w.MinimumSize;   // the smallest window (Windows stops a smaller size there anyway)
             Pump(50);
             var test = (Control)G(w, "dTest");
             var def = (Control)G(w, "dDefault");
-            var page = test.Parent;
-            int right = def.Right - page.ClientSize.Width, bottom = test.Bottom - page.ClientSize.Height;
+            var card = test.Parent;            // the device card (2.0)
+            var page = card.Parent;            // the Devices page, which doesn't scroll
+            int right = def.Right - card.ClientSize.Width, bottom = test.Bottom - card.ClientSize.Height;
+            int cardRight = card.Right - page.ClientSize.Width, cardBottom = card.Bottom - page.ClientSize.Height;
+            int inset = card.ClientSize.Width - def.Right;
+            // every switch's whole line fits beside it (the text never runs off the card)
+            string cut = null;
+            foreach (var t in card.Controls.OfType<Toggle>())
+            {
+                float k; using (var dg = t.CreateGraphics()) k = dg.DpiX / 96f;
+                int need = TextRenderer.MeasureText(t.Text, t.Font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(54 * k);
+                if (need > t.Width) cut = t.Text + " needs " + need + ", has " + t.Width;
+            }
             w.Close();
+            Check(cut == null, cut);
             Check(right <= 0, "Make default sticks out " + right + "px");
             Check(bottom <= 0, "buttons cut off by " + bottom + "px");
+            Check(cardRight <= 0 && cardBottom <= 0, "the card runs past the page by " + cardRight + "," + cardBottom + "px");
+            Check(inset >= test.Left - 1, "the buttons' right inset " + inset + " is narrower than the left " + test.Left);
         }
 
         static TestHost ManyMics()

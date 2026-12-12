@@ -79,7 +79,7 @@ namespace Echoa
             {
                 var er = new RectangleF(0, 0, Width - S(2), S(48));
                 Surface.DrawCard(g, er, Theme.CardSoft, S(8), s, 0.7f);
-                TextRenderer.DrawText(g, "No microphones connected", fBodyFallback(), new Rectangle(S(16), 0, Width, S(48)), Theme.Dim, Ux.L);
+                Ux.Text(g, "No microphones connected", fBodyFallback(), new Rectangle(S(16), 0, Width, S(48)), Theme.Dim, Ux.L);
                 return;
             }
             for (int i = 0; i < rows.Count; i++)
@@ -99,9 +99,9 @@ namespace Echoa
                 Drawn.Glyph(g, Theme.GMic, fIcon, new Rectangle(r.X + S(26), r.Y + S(7), S(24), S(24)), def ? Theme.Text : Theme.Sub, Ux.C);
                 int nx = r.X + S(56);
                 int nw = Math.Min(r.Width - S(160), TextRenderer.MeasureText(g, d.Name, fName, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + S(2));
-                TextRenderer.DrawText(g, d.Name, fName, new Rectangle(nx, r.Y + S(7), nw, S(24)), Theme.Text, Ux.L);
+                Ux.Text(g, d.Name, fName, new Rectangle(nx, r.Y + S(7), nw, S(24)), Theme.Text, Ux.L);
                 string sub = (d.Sub ?? "") + (def ? (string.IsNullOrEmpty(d.Sub) ? "" : " · ") + "default" : "");
-                if (sub.Length > 0) TextRenderer.DrawText(g, sub, fSmall, Rectangle.FromLTRB(nx + nw + S(6), r.Y + S(8), r.Right - S(12), r.Y + S(31)), Theme.Dim, Ux.L);
+                if (sub.Length > 0) Ux.Text(g, sub, fSmall, Rectangle.FromLTRB(nx + nw + S(6), r.Y + S(8), r.Right - S(12), r.Y + S(31)), Theme.Dim, Ux.L);
 
                 var mr = Mute(r);
                 bool mh = hover == d.Id + "#mute";
@@ -120,7 +120,7 @@ namespace Echoa
                 float sMute = Motion.Tween(this, "sm:" + d.Id, d.Muted ? 1f : 0f, 130f);
                 Surface.DrawVolumeSlider(g, Track(z), d.Vol, true, sHov, sPr, sMute, s);
 
-                TextRenderer.DrawText(g, ((int)Math.Round(d.Vol * 100)).ToString(), fNum, Rectangle.FromLTRB(r.Right - S(42), z.Y, r.Right - S(10), z.Bottom), d.Muted ? Theme.Dim : Theme.Sub, Ux.R);
+                Ux.Text(g, ((int)Math.Round(d.Vol * 100)).ToString(), fNum, Rectangle.FromLTRB(r.Right - S(42), z.Y, r.Right - S(10), z.Bottom), d.Muted ? Theme.Dim : Theme.Sub, Ux.R);
             }
             if (Overflow)
                 Surface.DrawScrollbar(g, Width - S(4), S(2), Height - S(4), ContentH, Height, sc.Value, sc.Alpha, s);
@@ -305,8 +305,8 @@ namespace Echoa
                 bool sel = i == selIndex;
                 Color c = it.Connected ? (sel ? Theme.AccentText : Theme.Sub) : Theme.Dim;
                 Drawn.Glyph(g, it.Glyph, fIcon, new Rectangle(r.X + S(10), r.Y, S(26), r.Height), c, Ux.C);
-                TextRenderer.DrawText(g, it.Title, sel ? fNameSemi : fName, new Rectangle(r.X + S(44), r.Y + S(6), Math.Max(0, r.Width - S(50)), r.Height / 2 - S(2)), it.Connected ? Theme.Text : Theme.Sub, Ux.L);
-                TextRenderer.DrawText(g, it.Sub, fSmall, new Rectangle(r.X + S(44), r.Y + r.Height / 2, Math.Max(0, r.Width - S(50)), r.Height / 2 - S(6)), Theme.Dim, Ux.L);
+                Ux.Text(g, it.Title, sel ? fNameSemi : fName, new Rectangle(r.X + S(44), r.Y + S(6), Math.Max(0, r.Width - S(50)), r.Height / 2 - S(2)), it.Connected ? Theme.Text : Theme.Sub, Ux.L);
+                Ux.Text(g, it.Sub, fSmall, new Rectangle(r.X + S(44), r.Y + r.Height / 2, Math.Max(0, r.Width - S(50)), r.Height / 2 - S(6)), Theme.Dim, Ux.L);
             }
 
             Surface.DrawScrollbar(g, Width - S(4), S(2), Height - S(4), items.Count * RowH, Height, scroll, sc.Alpha, s);
@@ -643,7 +643,7 @@ namespace Echoa
                     var g = e.Graphics;
                     g.FillRectangle(Surface.Brush(Theme.MenuBack), e.Bounds);
                     g.DrawRectangle(Surface.PenOf(Theme.Hairline.IsEmpty ? Theme.Border : Theme.Hairline, 1), 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
-                    TextRenderer.DrawText(g, e.ToolTipText, fSmall, e.Bounds, Theme.Text, TipFlags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    Ux.Text(g, e.ToolTipText, fSmall, e.Bounds, Theme.Text, TipFlags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
                 catch (Exception ex) { Log.Crash(ex); }
             };
@@ -729,47 +729,74 @@ namespace Echoa
             pick.SelectedChanged += BindDevice;
             p.Controls.Add(pick);
 
-            // the chosen device's options sit on one glass card beside the list (2.0)
+            // the chosen device's options sit on one glass card beside the list (2.0). Spacing is sized so the whole card,
+            // buttons included, fits the page at the smallest window (the Devices page doesn't scroll).
             var card = new CardPanel(s) { Location = new Point(lw + S(18), top), Size = new Size(p.Width - lw - S(18), S(470)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             p.Controls.Add(card);
-            int x = S(20), w = card.Width - S(40), y = S(16);
+            int x = S(18), w = card.Width - S(36), y = S(14);
             dTitle = Lbl(card, "", x, y, w, S(28), Theme.Text, Theme.UiTitle(13f));
-            dWin = Lbl(card, "", x, y + S(28), w, S(20), Theme.Dim, fSmall);
-            y += S(58);
+            dWin = Lbl(card, "", x, y + S(26), w, S(20), Theme.Dim, fSmall);
+            y += S(52);
             Lbl(card, "Name in Echoa", x, y, w, S(20), Theme.Sub, fSmall);
-            dName = new DarkBox(s) { Location = new Point(x, y + S(22)), Size = new Size(w, S(34)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            dName = new DarkBox(s) { Location = new Point(x, y + S(21)), Size = new Size(w, S(34)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             dName.Box.KeyDown += (o, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveName(); } };
             dName.Box.LostFocus += (o, e) => SaveName();
             card.Controls.Add(dName);
-            y += S(68);
+            y += S(65);
             dShow = Tg(card, "Show in the flyout", x, y, w);
             dShow.Changed += () => EditPrefs(pr => pr.Hidden = !dShow.On);
-            y += S(34);
+            y += S(32);
             dAuto = Tg(card, "Make it the output when it connects", x, y, w);
             dAuto.Changed += () => EditPrefs(pr => pr.AutoDefault = dAuto.On);
-            y += S(38);
+            y += S(36);
             Lbl(card, "When it disconnects, switch to", x, y, w, S(20), Theme.Sub, fSmall);
-            dFallback = new DarkCombo(s) { Location = new Point(x, y + S(22)), Width = w, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            dFallback = new DarkCombo(s) { Location = new Point(x, y + S(21)), Width = w, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             dFallback.SelectedIndexChanged += (o, e) => { if (dFallback.SelectedItem is ComboItem ci) EditPrefs(pr => pr.Fallback = ci.Id ?? ""); };
             card.Controls.Add(dFallback);
-            y += S(64);
+            y += S(63);
             dSteal = Tg(card, "Don't let it take over when it connects", x, y, w);
             dSteal.Changed += () => EditPrefs(pr => pr.NoSteal = dSteal.On);
-            y += S(40);
+            y += S(36);
             Lbl(card, "Volume limit", x, y, w, S(20), Theme.Sub, fSmall);
-            dCap = new CapSlider(s) { Location = new Point(x - S(10), y + S(20)), Width = w + S(10), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            dCap = new CapSlider(s) { Location = new Point(x - S(10), y + S(18)), Width = w + S(10), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             dCap.Changed += final => { if (final) EditPrefs(pr => pr.Cap = dCap.Value >= 0.995f ? 1f : dCap.Value); };
             card.Controls.Add(dCap);
-            capHint = Lbl(card, "Volume limits are off. Turn them on in Settings.", x, y + S(52), w, S(20), Theme.Dim, fSmall);
-            y += S(82);
+            capHint = Lbl(card, "Volume limits are off. Turn them on in Settings.", x, y + S(48), w, S(20), Theme.Dim, fSmall);
+            y += S(76);
             dTest = new FlatBtn("Play test sound", s) { Location = new Point(x, y), Width = S(140) };
             dTest.Click += (o, e) => { if (pick.Selected != null) app.PlayTest(pick.Selected); };
-            dDefault = new FlatBtn("Make default", s, primary: true) { Location = new Point(x + S(150), y), Width = S(130) };
+            dDefault = new FlatBtn("Make default", s, primary: true) { Location = new Point(x + S(148), y), Width = S(130) };
             dDefault.Click += (o, e) => { if (pick.Selected != null) { app.SetDefault(pick.Selected); BindDevice(); } };
             card.Controls.Add(dTest);
             card.Controls.Add(dDefault);
-            card.Height = y + dTest.Height + S(20);
+            card.Height = y + dTest.Height + S(16);
+            devCard = card;
+            card.Resize += (o, e) => PlaceDeviceButtons();
+            // in a narrow window the list gives up width first, so the card keeps room for its longest line
+            void Lay()
+            {
+                int lw2 = Math.Max(S(150), Math.Min(S(214), p.Width - S(18) - S(370)));
+                if (pick.Width != lw2) pick.Width = lw2;
+                var want = new Rectangle(lw2 + S(18), top, Math.Max(S(200), p.Width - lw2 - S(18)), card.Height);
+                if (card.Bounds != want) card.Bounds = want;
+            }
+            p.Resize += (o, e) => Lay();
+            Lay();
+            PlaceDeviceButtons();
             foreach (Control c in card.Controls) c.BackColor = Theme.Card;
+        }
+
+        CardPanel devCard;
+
+        // the two buttons share the card's width: full size when there's room, both narrower (never past the edge) when not
+        void PlaceDeviceButtons()
+        {
+            if (devCard == null || dTest == null) return;
+            int x = S(18), gap = S(8), room = devCard.ClientSize.Width - x * 2 - gap;
+            int tw = S(140), dw = S(130);
+            if (tw + dw > room) { tw = Math.Max(S(60), room * 140 / 270); dw = Math.Max(S(60), room - tw); }
+            dTest.SetBounds(x, dTest.Top, tw, dTest.Height);
+            dDefault.SetBounds(x + tw + gap, dDefault.Top, dw, dDefault.Height);
         }
 
         void SaveName()
@@ -986,10 +1013,10 @@ namespace Echoa
             }
 
             var look = Card("Look");
-            themePick = new Segmented(s, "Dark", "OLED", "Light");
-            themePick.Index = (int)Theme.Mode;
-            themePick.Picked += i => app.SetTheme((ThemeMode)i);
-            Captioned(look, "Theme", themePick);
+            themePick = new ThemePicker(s) { BackColor = Theme.Card };
+            themePick.Picked += m => BeginInvoke((Action)(() => app.SetTheme(m)));
+            look.Panel.Controls.Add(themePick);
+            look.Rows.Add(themePick);
             var sw = new SwatchRow(s);
             Theme.TryHex(app.S.Accent, out var cur);
             sw.Value = app.S.Accent.Length == 0 ? Theme.DefaultAccent : cur;
@@ -1045,7 +1072,12 @@ namespace Echoa
                 cy += S(26) + S(8);
                 foreach (var r in c.Rows)
                 {
-                    if (r is Toggle t)
+                    if (r is ThemePicker tp)
+                    {
+                        tp.SetBounds(pad, cy, inner, S(116));
+                        cy += S(116) + S(14);
+                    }
+                    else if (r is Toggle t)
                     {
                         int h = t.HeightFor(inner);
                         t.SetBounds(pad, cy, inner, h);
@@ -1055,8 +1087,8 @@ namespace Echoa
                     {
                         int h = r.Height;
                         cap.SetBounds(pad, cy, capW, h);
-                        int w = r is SwatchRow ? inner - capW : Math.Min(inner - capW, S(400));   // pickers share one width
-                        r.SetBounds(pad + capW, cy, Math.Min(w, inner - capW), h);
+                        // every picker ends at the card's right inset, the same as the theme previews above it
+                        r.SetBounds(pad + capW, cy, inner - capW, h);
                         cy += h + S(10);
                     }
                     else
@@ -1318,6 +1350,9 @@ namespace Echoa
             {
                 g.SmoothingMode = SmoothingMode.None;
                 g.FillRectangle(Surface.Brush(Theme.Glass(Theme.Hairline)), NavW - 1, 0, 1, ClientSize.Height);
+                // OLED and Light keep their exact 1px line under the title bar, drawn solid so the accent glow can't tint it
+                if (Theme.Mode == ThemeMode.Oled || Theme.IsLight)
+                    using (Theme.Opaque()) g.FillRectangle(Surface.Brush(Theme.Hairline), 0, 0, ClientSize.Width, Math.Max(1, S(1)));
                 g.SmoothingMode = SmoothingMode.AntiAlias;
             }
 
@@ -1342,7 +1377,7 @@ namespace Echoa
             {
                 var st = g.Save();
                 g.SetClip(labelClip);
-                TextRenderer.DrawText(g, "Echoa", fLogo, new Rectangle(lr.X + S(38), lr.Y, ExpandedNavW - S(54), lr.Height), Theme.Text, clipFlags);
+                Ux.Text(g, "Echoa", fLogo, new Rectangle(lr.X + S(38), lr.Y, ExpandedNavW - S(54), lr.Height), Theme.Text, clipFlags);
                 g.Restore(st);
             }
 
@@ -1384,12 +1419,12 @@ namespace Echoa
                 {
                     var st = g.Save();
                     g.SetClip(labelClip);
-                    TextRenderer.DrawText(g, pages[i], sel ? fNavSemi : fNav, new Rectangle(r.X + S(36), r.Y + (int)Math.Round(pr), ExpandedNavW - S(60), r.Height), sel || i == hoverNav ? Theme.Text : Theme.Sub, clipFlags);
+                    Ux.Text(g, pages[i], sel ? fNavSemi : fNav, new Rectangle(r.X + S(36), r.Y + (int)Math.Round(pr), ExpandedNavW - S(60), r.Height), sel || i == hoverNav ? Theme.Text : Theme.Sub, clipFlags);
                     g.Restore(st);
                 }
             }
 
-            TextRenderer.DrawText(g, VersionText, fSmall, new Rectangle(0, ClientSize.Height - S(34), NavW, S(22)), Theme.Dim, Ux.C);
+            Ux.Text(g, VersionText, fSmall, new Rectangle(0, ClientSize.Height - S(34), NavW, S(22)), Theme.Dim, Ux.C);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -1459,12 +1494,12 @@ namespace Echoa
 
         static void RefreshAll(Control c) { c.Invalidate(); foreach (Control k in c.Controls) RefreshAll(k); }
 
-        Segmented themePick;
+        ThemePicker themePick;
 
         public void ApplyTheme(Palette from, Color accentBefore)
         {
             FinishPageTransition();
-            if (themePick != null) themePick.Index = (int)Theme.Mode;
+            if (themePick != null) themePick.Mode = Theme.Mode;
             if (from != Theme.P || accentBefore.ToArgb() != Theme.AccentText.ToArgb()) Recolour(this, from, accentBefore);
             if (IsHandleCreated) Theme.ApplyTitleBar(Handle);
             Ux.Retheme();

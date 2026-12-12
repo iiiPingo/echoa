@@ -20,6 +20,9 @@ namespace Echoa
             T("premium: every icon glyph in the code has a drawn shape", PremiumDrawnCoverage);
             T("premium: Settings cards share one centred column", PremiumSettingsCards);
             T("premium: Minibar's Apply theme to all is read back from settings.ini", PremiumOutsideTheme);
+            T("premium: theme previews (OLED, Dark, Light) fill the Look card and show the chosen theme", PremiumThemePicker);
+            T("premium: every Settings row ends at the card's right inset", PremiumRightInset);
+            T("premium: the drawn + and - sit exactly on their centre", PremiumPlusMinus);
         }
 
         static Color OverOf(Color fg, Color bg)
@@ -143,6 +146,97 @@ namespace Echoa
             finally { w.Close(); w.Dispose(); }
         }
     
+        static void PremiumThemePicker()
+        {
+            var h = Host();
+            var w = Window(h, "Settings", null);
+            try
+            {
+                foreach (var size in new[] { w.MinimumSize, new Size(1200, 760) })
+                {
+                    w.Size = size; Pump(60);
+                    var cards = w.SettingsCardsForTest;
+                    var pick = cards.SelectMany(c => c.Controls.Cast<Control>()).OfType<ThemePicker>().Single();
+                    Check(pick.Mode == Theme.Mode, "shows " + pick.Mode + ", theme is " + Theme.Mode);
+                    var card = pick.Parent;
+                    var title = card.Controls.OfType<SLabel>().First();
+                    Check(pick.Left == title.Left && pick.Right == title.Right, "spans the card: " + pick.Bounds + " vs title " + title.Bounds);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var r = pick.CardRect(i);
+                        Check(r.Width >= 60 && r.Left >= 0 && r.Right <= pick.Width, "preview " + i + " " + r);
+                        if (i > 0) Check(r.Left > pick.CardRect(i - 1).Right, "previews do not overlap");
+                    }
+                    Check(pick.CardRect(2).Right == pick.Width && pick.CardRect(0).Left == 0, "previews end at both edges");
+                }
+                var keep = Theme.Mode;
+                try
+                {
+                    var pick = w.SettingsCardsForTest.SelectMany(c => c.Controls.Cast<Control>()).OfType<ThemePicker>().Single();
+                    ThemeMode got = keep;
+                    pick.Picked += m => got = m;
+                    int other = Array.IndexOf(ThemePicker.Modes, keep) == 0 ? 1 : 0;
+                    pick.Pick(other);
+                    Check(got == ThemePicker.Modes[other] && pick.Mode == got, "Pick raises the theme");
+                    var src = File.ReadAllText(Path.Combine(SrcDir(), "MainWindow.cs"));
+                    Check(src.Contains("themePick.Mode = Theme.Mode"), "Apply theme to all moves the selection too");
+                    pick.Mode = keep;
+                }
+                finally { Theme.SetMode(keep); }
+            }
+            finally { w.Close(); w.Dispose(); }
+        }
+
+        static void PremiumRightInset()
+        {
+            var h = Host();
+            var w = Window(h, "Settings", null);
+            try
+            {
+                foreach (var size in new[] { w.MinimumSize, new Size(1200, 760) })
+                {
+                    w.Size = size; Pump(60);
+                    foreach (var card in w.SettingsCardsForTest)
+                    {
+                        var title = card.Controls.OfType<SLabel>().First();
+                        int inset = card.Width - title.Right;
+                        foreach (Control k in card.Controls)
+                        {
+                            if (k is FlatBtn) continue;   // a button keeps its own width, on the left
+                            if (k is SLabel l && l != title)
+                            {
+                                // a caption: vertically centred on its control, which ends at the same inset
+                                var ctl = card.Controls.Cast<Control>().FirstOrDefault(c => !(c is SLabel) && c.Top == l.Top);
+                                Check(ctl != null && ctl.Height == l.Height, "caption " + l.Text + " lines up with its control");
+                                continue;
+                            }
+                            Check(card.Width - k.Right == inset, k.GetType().Name + " ends " + (card.Width - k.Right) + " from the edge, not " + inset);
+                        }
+                    }
+                }
+            }
+            finally { w.Close(); w.Dispose(); }
+        }
+
+        static void PremiumPlusMinus()
+        {
+            foreach (float scale in new[] { 1f, 1.15f, 1.25f, 1.5f, 2f })
+                foreach (bool plus in new[] { true, false })
+                    using (var bmp = new Bitmap(40, 40))
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(Color.Black);
+                        Drawn.PlusMinus(g, new PointF(20, 20), 5.5f * scale, Math.Max(1f, 1.6f * scale), Color.White, plus);
+                        int minX = 99, maxX = -1, minY = 99, maxY = -1, n = 0;
+                        for (int y = 0; y < 40; y++) for (int x = 0; x < 40; x++)
+                                if (bmp.GetPixel(x, y).R > 128) { n++; minX = Math.Min(minX, x); maxX = Math.Max(maxX, x); minY = Math.Min(minY, y); maxY = Math.Max(maxY, y); }
+                        Check(n > 0, "drew nothing");
+                        Check(Math.Abs((minX + maxX + 1) / 2f - 20) <= 0.5f, scale + " " + plus + " off-centre across: " + minX + ".." + maxX);
+                        Check(Math.Abs((minY + maxY + 1) / 2f - 20) <= 0.5f, scale + " " + plus + " off-centre down: " + minY + ".." + maxY);
+                        if (plus) Check(maxX - minX == maxY - minY, scale + " arms equal");
+                    }
+        }
+
         static void PremiumOutsideTheme()
         {
             var dir = Path.Combine(Path.GetTempPath(), "echoa-theme-" + Guid.NewGuid().ToString("N"));

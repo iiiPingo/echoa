@@ -265,6 +265,20 @@ namespace Echoa
     {
         public SLabel() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true); }
         protected override void OnPaintBackground(PaintEventArgs e) { if (!Theme.Backdrop(e.Graphics, this, ClientRectangle)) base.OnPaintBackground(e); }
+        // middle-aligned captions are centred by their capitals, like every other centred line (Ux.Text)
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            TextFormatFlags h;
+            switch (TextAlign)
+            {
+                case ContentAlignment.MiddleLeft: h = TextFormatFlags.Left; break;
+                case ContentAlignment.MiddleCenter: h = TextFormatFlags.HorizontalCenter; break;
+                case ContentAlignment.MiddleRight: h = TextFormatFlags.Right; break;
+                default: base.OnPaint(e); return;
+            }
+            Ux.Text(e.Graphics, Text, Font, ClientRectangle, Enabled ? ForeColor : Theme.Dim,
+                h | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        }
     }
 
     // a panel on the page's gradient (pages, the settings column)

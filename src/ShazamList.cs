@@ -87,7 +87,7 @@ namespace Echoa
             {
                 var er = new RectangleF(0, 0, Width - S(8), S(48));
                 Surface.DrawCard(g, er, Theme.CardSoft, S(8), s, 0.7f);
-                TextRenderer.DrawText(g, Empty, fSmall, new Rectangle(S(14), 0, (int)er.Width - S(20), (int)er.Height), Theme.Dim, Ux.L);
+                Ux.Text(g, Empty, fSmall, new Rectangle(S(14), 0, (int)er.Width - S(20), (int)er.Height), Theme.Dim, Ux.L);
                 return;
             }
             var now = DateTime.Now;
@@ -116,9 +116,9 @@ namespace Echoa
                     Drawn.Glyph(g, Theme.GMusic, fIcon, cr, Theme.AccentText, Ux.C);
                 }
                 int tx = cr.Right + S(12), right = Part(i, "yt").X - S(10);
-                TextRenderer.DrawText(g, f.Title, fName, new Rectangle(tx, r.Y + S(9), Math.Max(0, right - tx), S(22)), Theme.Text, Ux.L);
+                Ux.Text(g, f.Title, fName, new Rectangle(tx, r.Y + S(9), Math.Max(0, right - tx), S(22)), Theme.Text, Ux.L);
                 string sub = f.Artist.Length > 0 ? f.Artist + "  ·  " + When(f.Time, now) : When(f.Time, now);
-                TextRenderer.DrawText(g, sub, fSmall, new Rectangle(tx, r.Y + S(31), Math.Max(0, right - tx), S(18)), Theme.Sub, Ux.L);
+                Ux.Text(g, sub, fSmall, new Rectangle(tx, r.Y + S(31), Math.Max(0, right - tx), S(18)), Theme.Sub, Ux.L);
                 foreach (var p in new[] { "yt", "sp", "forget" })
                 {
                     var b = Part(i, p);
@@ -128,7 +128,7 @@ namespace Echoa
                     float bp = Motion.Tween(this, "bp" + i + p, pr ? 1f : 0f, 80f);
                     var br = new RectangleF(b.X, b.Y + bp * s, b.Width, b.Height);
                     Theme.Fill(g, br, Theme.Mix(Theme.Chip, Theme.CardHover, bh), S(6));
-                    TextRenderer.DrawText(g, Label(p), fSmall, new Rectangle(b.X, (int)Math.Round(br.Y), b.Width, b.Height), Theme.Mix(Theme.Sub, Theme.Text, bh), Ux.C);
+                    Ux.Text(g, Label(p), fSmall, new Rectangle(b.X, (int)Math.Round(br.Y), b.Width, b.Height), Theme.Mix(Theme.Sub, Theme.Text, bh), Ux.C);
                 }
             }
             Surface.DrawScrollbar(g, Width - S(4), S(2), Height - S(4), items.Count * RowH, Height, sc.Value, sc.Alpha, s);

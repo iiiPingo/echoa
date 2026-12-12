@@ -697,7 +697,7 @@ namespace Echoa
             }
 
             if (rows.Count == 0)
-                TextRenderer.DrawText(g, "No output devices", fBody, new Rectangle(Pad, ListTop, W - Pad * 2, contentH), Theme.Sub, C);
+                Ux.Text(g, "No output devices", fBody, new Rectangle(Pad, ListTop, W - Pad * 2, contentH), Theme.Sub, C);
 
             foreach (var r in rows)
             {
@@ -707,7 +707,7 @@ namespace Echoa
                 if (rs != null) g.IntersectClip(r.Clip);
                 if (r.K == RK.Device) DrawDevice(g, r);
                 else if (r.K == RK.App) DrawApp(g, r);
-                else TextRenderer.DrawText(g, "No apps playing", fSmall, new Rectangle(r.R.X + S(56), r.R.Y, r.R.Width - S(66), r.R.Height), Theme.Dim, L);
+                else Ux.Text(g, "No apps playing", fSmall, new Rectangle(r.R.X + S(56), r.R.Y, r.R.Width - S(66), r.R.Height), Theme.Dim, L);
                 if (focusVisible && r.Key == focusKey)
                     Surface.DrawFocusRing(g, Rectangle.Inflate(r.R, -S(2), -S(2)), S(7), s, 1f);
                 if (rs != null) g.Restore(rs);
@@ -733,7 +733,7 @@ namespace Echoa
             if (!host.MicOn)
             {
                 Theme.DrawLogo(g, new RectangleF(Pad + S(10), fy + (FooterH - S(18)) / 2f, S(18), S(18)));
-                TextRenderer.DrawText(g, "Echoa", fFooter, new Rectangle(Pad + S(36), fy, S(80), FooterH), Theme.Sub, L);
+                Ux.Text(g, "Echoa", fFooter, new Rectangle(Pad + S(36), fy, S(80), FooterH), Theme.Sub, L);
             }
             var gear = GearRect;
             float gh = BtnHover("gear#"), gp = BtnPress("gear#");
@@ -783,7 +783,7 @@ namespace Echoa
             if (host.MicTesting && mic != null)
             {
                 if (host.MicTestFailed)
-                    TextRenderer.DrawText(g, "Can't open this mic", fSmall, inner, Theme.Dim, L);
+                    Ux.Text(g, "Can't open this mic", fSmall, inner, Theme.Dim, L);
                 else
                 {
                     float th = Math.Max(3, S(5));
@@ -791,11 +791,11 @@ namespace Echoa
                     Theme.Fill(g, t, Theme.Track, th / 2);
                     float w = t.Width * Math.Max(0, Math.Min(1, micShown));
                     if (w >= 1) Theme.Fill(g, new RectangleF(t.X, t.Y, Math.Max(th, w), th), muted ? Theme.Dim : Theme.Accent, th / 2);
-                    if (muted) TextRenderer.DrawText(g, "muted", fSmall, Rectangle.FromLTRB(inner.X, inner.Y, inner.Right, (int)t.Y - S(1)), Theme.AccentText, C);
+                    if (muted) Ux.Text(g, "muted", fSmall, Rectangle.FromLTRB(inner.X, inner.Y, inner.Right, (int)t.Y - S(1)), Theme.AccentText, C);
                 }
             }
             else
-                TextRenderer.DrawText(g, mic == null ? "No microphone" : mic.Name, fSmall, inner, Theme.Mix(Theme.Sub, Theme.Text, ih), L);
+                Ux.Text(g, mic == null ? "No microphone" : mic.Name, fSmall, inner, Theme.Mix(Theme.Sub, Theme.Text, ih), L);
             if (canPick)
                 Drawn.Glyph(g, picking ? GChevDown : GChevUp, fIconTiny, Rectangle.FromLTRB(info.Right - S(22), info.Y, info.Right - S(6), info.Bottom), ih > 0.4f ? Theme.Sub : Theme.Dim, C);
 
@@ -804,7 +804,7 @@ namespace Echoa
             float th2 = mic != null ? BtnHover("mictest#") : 0f, tp2 = mic != null ? BtnPress("mictest#") : 0f;
             var tbr = new RectangleF(tb.X, tb.Y + tp2 * 0.8f * s, tb.Width, tb.Height);
             Theme.Fill(g, tbr, on ? Theme.AccentSoft : Theme.Mix(Theme.Chip, Theme.CardHover, th2), tb.Height / 2f);
-            TextRenderer.DrawText(g, on ? "Stop" : "Test", fSmall, new Rectangle(tb.X, (int)Math.Round(tbr.Y), tb.Width, tb.Height),
+            Ux.Text(g, on ? "Stop" : "Test", fSmall, new Rectangle(tb.X, (int)Math.Round(tbr.Y), tb.Width, tb.Height),
                 mic == null ? Theme.Dim : on ? Theme.AccentText : Theme.Mix(Theme.Sub, Theme.Text, th2), C);
         }
 
@@ -843,7 +843,7 @@ namespace Echoa
             if (list.Count == 0)
             {
                 var r0 = PickRow(0); r0.Offset(0, yOff);
-                TextRenderer.DrawText(g, "No microphones connected", fSmall, Rectangle.FromLTRB(r0.X + S(14), r0.Y, r0.Right, r0.Bottom), Theme.Dim, L);
+                Ux.Text(g, "No microphones connected", fSmall, Rectangle.FromLTRB(r0.X + S(14), r0.Y, r0.Right, r0.Bottom), Theme.Dim, L);
             }
             for (int i = 0; i < list.Count; i++)
             {
@@ -856,8 +856,8 @@ namespace Echoa
                 if (def) Theme.Disc(g, dc, S(4), Theme.Accent);
                 else g.DrawEllipse(Surface.PenOf(rh > 0.5f ? Theme.Sub : Theme.Dim, Math.Max(1, s)), dc.X - S(4), dc.Y - S(4), S(8), S(8));
                 Drawn.Glyph(g, Theme.GMic, fIconSmall, new Rectangle(row.X + S(26), row.Y, S(24), row.Height), def ? Theme.AccentText : Theme.Sub, C);
-                TextRenderer.DrawText(g, d.Name, def ? fName : fBody, Rectangle.FromLTRB(row.X + S(56), row.Y, row.Right - (d.Muted ? S(62) : S(12)), row.Bottom), def || rh > 0.5f ? Theme.Text : Theme.Sub, L);
-                if (d.Muted) TextRenderer.DrawText(g, "muted", fSmall, Rectangle.FromLTRB(row.Right - S(56), row.Y, row.Right - S(10), row.Bottom), Theme.AccentText, R);
+                Ux.Text(g, d.Name, def ? fName : fBody, Rectangle.FromLTRB(row.X + S(56), row.Y, row.Right - (d.Muted ? S(62) : S(12)), row.Bottom), def || rh > 0.5f ? Theme.Text : Theme.Sub, L);
+                if (d.Muted) Ux.Text(g, "muted", fSmall, Rectangle.FromLTRB(row.Right - S(56), row.Y, row.Right - S(10), row.Bottom), Theme.AccentText, R);
             }
             var sr = PickSettings; sr.Offset(0, yOff);
             int divY = sr.Y - S(5);
@@ -865,7 +865,7 @@ namespace Echoa
             float sh = BtnHover("pick#settings");
             if (sh > 0.02f) Theme.Fill(g, sr, Color.FromArgb((int)Math.Round(255 * sh), Theme.CardHover), S(6));
             Drawn.Glyph(g, GSettingsGlyph, fIconTiny, new Rectangle(sr.X + S(26), sr.Y, S(24), sr.Height), sh > 0.5f ? Theme.Text : Theme.Dim, C);
-            TextRenderer.DrawText(g, "Microphone settings", fSmall, Rectangle.FromLTRB(sr.X + S(56), sr.Y, sr.Right - S(10), sr.Bottom), sh > 0.5f ? Theme.Text : Theme.Sub, L);
+            Ux.Text(g, "Microphone settings", fSmall, Rectangle.FromLTRB(sr.X + S(56), sr.Y, sr.Right - S(10), sr.Bottom), sh > 0.5f ? Theme.Text : Theme.Sub, L);
         }
 
         public void MicTick()
@@ -914,11 +914,11 @@ namespace Echoa
             if (!r.Fold.IsEmpty) DrawFold(g, r);
             var nameR = new Rectangle(nx, r.R.Y + S(7), Math.Max(0, right - nx), S(24));
             int nw = Math.Min(nameR.Width, TextRenderer.MeasureText(g, d.Name, fName, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + S(2));
-            TextRenderer.DrawText(g, d.Name, fName, new Rectangle(nameR.X, nameR.Y, nw, nameR.Height), Theme.Text, L);
+            Ux.Text(g, d.Name, fName, new Rectangle(nameR.X, nameR.Y, nw, nameR.Height), Theme.Text, L);
             string sub = d.Sub ?? "";
             if (host.S.Devices.TryGetValue(d.Id, out var pr) && pr.Hidden) sub = sub.Length > 0 ? sub + " · hidden" : "hidden";
             if (sub.Length > 0 && nameR.Right - (nameR.X + nw + S(6)) > S(30))
-                TextRenderer.DrawText(g, sub, fSmall, Rectangle.FromLTRB(nameR.X + nw + S(6), nameR.Y + S(1), nameR.Right, nameR.Bottom), Theme.Dim, L);
+                Ux.Text(g, sub, fSmall, Rectangle.FromLTRB(nameR.X + nw + S(6), nameR.Y + S(1), nameR.Right, nameR.Bottom), Theme.Dim, L);
 
             // apps chip (peek without switching)
             if (!r.Chip.IsEmpty)
@@ -926,7 +926,7 @@ namespace Echoa
                 float ch = BtnHover(r.Key + "#chip"), cp = BtnPress(r.Key + "#chip");
                 var cr = new RectangleF(r.Chip.X, r.Chip.Y + cp * 0.8f * s, r.Chip.Width, r.Chip.Height);
                 Theme.Fill(g, cr, r.Open ? Theme.AccentSoft : Theme.Mix(Theme.Chip, Theme.CardHover, ch), r.Chip.Height / 2f);
-                TextRenderer.DrawText(g, ChipText(r.AppCount), fSmall, new Rectangle(r.Chip.X, (int)Math.Round(cr.Y), r.Chip.Width, r.Chip.Height),
+                Ux.Text(g, ChipText(r.AppCount), fSmall, new Rectangle(r.Chip.X, (int)Math.Round(cr.Y), r.Chip.Width, r.Chip.Height),
                     r.Open ? Theme.AccentText : Theme.Mix(Theme.Sub, Theme.Text, ch), C);
             }
 
@@ -944,7 +944,7 @@ namespace Echoa
                 g.DrawLine(Surface.PenOf(Theme.Sub, Math.Max(1.5f, s * 1.5f)), cx, t.Y - S(5), cx, t.Bottom + S(5));
             }
             DrawSlider(g, r.Key, r.Zone, d.Vol, d.Muted, Hov(r.Key + "#slider"), drag != null && drag.Key == r.Key);
-            TextRenderer.DrawText(g, Pct(d.Vol), fNum, r.Num, d.Muted ? Theme.Dim : Theme.Sub, R);
+            Ux.Text(g, Pct(d.Vol), fNum, r.Num, d.Muted ? Theme.Dim : Theme.Sub, R);
         }
 
         void DrawFold(Graphics g, Row r)
@@ -1076,24 +1076,24 @@ namespace Echoa
                     if (!fRect.IsEmpty) Theme.Fill(g, fRect, Color.FromArgb((int)Math.Round(200 * fh), Theme.CardHover), S(6));
                 }
                 DrawArt(g, art, found.Art, true);
-                TextRenderer.DrawText(g, found.Title, fName, new Rectangle(info.X, nr.Y + S(7), info.Width, S(22)), fh > 0.5f ? Theme.AccentText : Theme.Text, L);
+                Ux.Text(g, found.Title, fName, new Rectangle(info.X, nr.Y + S(7), info.Width, S(22)), fh > 0.5f ? Theme.AccentText : Theme.Text, L);
                 string line2 = found.Artist;
                 if (line2.Length > 0)
-                    TextRenderer.DrawText(g, line2, fSmall, new Rectangle(info.X, nr.Y + S(28), info.Width, S(18)), Theme.Sub, L);
+                    Ux.Text(g, line2, fSmall, new Rectangle(info.X, nr.Y + S(28), info.Width, S(18)), Theme.Sub, L);
             }
             else if (np != null)
             {
                 DrawArt(g, art, np.Art, false);
                 string line1 = message ?? (np.Title.Length > 0 ? np.Title : np.Artist);
                 string line2 = message != null ? (np.Title.Length > 0 ? np.Title : np.Artist) : np.Title.Length > 0 ? np.Artist : "";
-                TextRenderer.DrawText(g, line1, fName, new Rectangle(info.X, nr.Y + S(7), info.Width, S(22)), Theme.Text, L);
+                Ux.Text(g, line1, fName, new Rectangle(info.X, nr.Y + S(7), info.Width, S(22)), Theme.Text, L);
                 if (line2.Length > 0)
-                    TextRenderer.DrawText(g, line2, fSmall, new Rectangle(info.X, nr.Y + S(28), info.Width, S(18)), Theme.Sub, L);
+                    Ux.Text(g, line2, fSmall, new Rectangle(info.X, nr.Y + S(28), info.Width, S(18)), Theme.Sub, L);
             }
             else
             {
                 string text = message ?? "What song is this?";
-                TextRenderer.DrawText(g, text, message != null ? fBody : fSmall, info, message != null ? Theme.Text : Theme.Dim, L);
+                Ux.Text(g, text, message != null ? fBody : fSmall, info, message != null ? Theme.Text : Theme.Dim, L);
             }
             foreach (var kv in buttons)
             {
@@ -1106,7 +1106,7 @@ namespace Echoa
                     case "np#sp":
                         var cr = new RectangleF(b.X, b.Y + p * 0.8f * s, b.Width, b.Height);
                         Theme.Fill(g, cr, Theme.Mix(Theme.Chip, Theme.CardHover, h), S(6));
-                        TextRenderer.DrawText(g, kv.Key == "np#yt" ? "YouTube" : "Spotify", fSmall, new Rectangle(b.X, (int)Math.Round(cr.Y), b.Width, b.Height), Theme.Mix(Theme.Sub, Theme.Text, h), C);
+                        Ux.Text(g, kv.Key == "np#yt" ? "YouTube" : "Spotify", fSmall, new Rectangle(b.X, (int)Math.Round(cr.Y), b.Width, b.Height), Theme.Mix(Theme.Sub, Theme.Text, h), C);
                         break;
                     case "np#prev":
                     case "np#play":
@@ -1138,7 +1138,7 @@ namespace Echoa
             Theme.Fill(g, Rectangle.Inflate(r, S(2), S(2)), Theme.Shadow, S(8));
             Surface.DrawCard(g, r, Theme.MenuBack, S(6), s, 1.0f);
             if (Theme.Hairline.IsEmpty) Theme.Stroke(g, r, Theme.Border, S(6), Math.Max(1f, s));
-            TextRenderer.DrawText(g, label, fSmall, r, Theme.Text, C);
+            Ux.Text(g, label, fSmall, r, Theme.Text, C);
         }
 
         // ------------------------------------------------------------ compact in-flyout "Song Found" card (Shazam style)
@@ -1236,7 +1236,7 @@ namespace Echoa
 
                 int pad = S(14);
                 Icons.Shazam(g, new RectangleF(r.X + pad, r.Y + S(14), S(14), S(14)), Theme.AccentText);
-                TextRenderer.DrawText(g, "Song found", fSmall, new Rectangle(r.X + pad + S(19), r.Y + S(11), r.Width - pad * 2 - S(50), S(20)), Theme.AccentText, L);
+                Ux.Text(g, "Song found", fSmall, new Rectangle(r.X + pad + S(19), r.Y + S(11), r.Width - pad * 2 - S(50), S(20)), Theme.AccentText, L);
 
                 var closeR = SongCardCloseRect; closeR.Offset(0, yOff);
                 float ch = BtnHover("song#close"), cp = BtnPress("song#close");
@@ -1279,15 +1279,15 @@ namespace Echoa
                 int blockH = titleH + S(3) + (found.Artist.Length > 0 ? artistH : 0) + (hasAlbum ? S(2) + albumH : 0);
                 int ty = artR.Y + Math.Max(0, (artR.Height - blockH) / 2);
 
-                TextRenderer.DrawText(g, found.Title, fCardTitle, new Rectangle(tx, ty, tw, titleH), Theme.Text, titleFlags);
+                Ux.Text(g, found.Title, fCardTitle, new Rectangle(tx, ty, tw, titleH), Theme.Text, titleFlags);
                 ty += titleH + S(3);
                 if (found.Artist.Length > 0)
                 {
-                    TextRenderer.DrawText(g, found.Artist, fBody, new Rectangle(tx, ty, tw, artistH), Theme.Sub, L);
+                    Ux.Text(g, found.Artist, fBody, new Rectangle(tx, ty, tw, artistH), Theme.Sub, L);
                     ty += artistH + S(2);
                 }
                 if (hasAlbum)
-                    TextRenderer.DrawText(g, found.Album, fSmall, new Rectangle(tx, ty, tw, albumH), Theme.Dim, L);
+                    Ux.Text(g, found.Album, fSmall, new Rectangle(tx, ty, tw, albumH), Theme.Dim, L);
 
                 var acts = new[]
                 {
@@ -1303,12 +1303,12 @@ namespace Echoa
                     if (acts[i].Accent)
                     {
                         Surface.DrawAccentFill(g, bRect, Theme.Accent, S(8), s, bh, bp);
-                        TextRenderer.DrawText(g, acts[i].Label, fSmall, new Rectangle(br.X, (int)Math.Round(bRect.Y), br.Width, br.Height), Theme.Ink, C);
+                        Ux.Text(g, acts[i].Label, fSmall, new Rectangle(br.X, (int)Math.Round(bRect.Y), br.Width, br.Height), Theme.Ink, C);
                     }
                     else
                     {
                         Surface.DrawCard(g, bRect, Theme.Mix(Theme.Chip, Theme.CardHover, bh), S(8), s, 0.85f);
-                        TextRenderer.DrawText(g, acts[i].Label, fSmall, new Rectangle(br.X, (int)Math.Round(bRect.Y), br.Width, br.Height), Theme.Mix(Theme.Sub, Theme.Text, bh), C);
+                        Ux.Text(g, acts[i].Label, fSmall, new Rectangle(br.X, (int)Math.Round(bRect.Y), br.Width, br.Height), Theme.Mix(Theme.Sub, Theme.Text, bh), C);
                     }
                 }
             }
@@ -1345,9 +1345,9 @@ namespace Echoa
                 Drawn.Glyph(g, Theme.GMute, fIconTiny, new Rectangle((int)mc.X - S(6), (int)mc.Y - S(6), S(12), S(12)), Theme.Sub, C);
             }
             var nameR = Rectangle.FromLTRB(r.R.X + S(84), r.R.Y, r.Zone.X - S(4), r.R.Bottom);
-            TextRenderer.DrawText(g, a.Name, fBody, nameR, a.Muted ? Theme.Dim : a.Active ? Theme.Text : Theme.Sub, L);
+            Ux.Text(g, a.Name, fBody, nameR, a.Muted ? Theme.Dim : a.Active ? Theme.Text : Theme.Sub, L);
             DrawSlider(g, r.Key, r.Zone, a.Vol, a.Muted, Hov(r.Key + "#slider"), drag != null && drag.Key == r.Key);
-            TextRenderer.DrawText(g, Pct(a.Vol), fNum, r.Num, a.Muted ? Theme.Dim : Theme.Sub, R);
+            Ux.Text(g, Pct(a.Vol), fNum, r.Num, a.Muted ? Theme.Dim : Theme.Sub, R);
         }
 
         RectangleF TrackOf(Rectangle zone)
