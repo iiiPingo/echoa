@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace Echoa
 {
-    static class Theme
+    static partial class Theme
     {
         // ---------------------------------------------------------------- palettes: Dark (default), OLED, Light (theme= in settings.ini, like Minibar)
         public static Palette P { get; private set; } = Palette.Dark;
@@ -68,12 +68,20 @@ namespace Echoa
             if (v == from.Sub.ToArgb()) return Sub;
             if (v == from.Dim.ToArgb()) return Dim;
             if (v == from.Field.ToArgb()) return Field;
+            if (v == from.Card.ToArgb()) return Card;
+            if (v == from.CardSoft.ToArgb()) return CardSoft;
+            if (v == from.CardHi.ToArgb()) return CardHi;
+            if (v == from.CardHover.ToArgb()) return CardHover;
+            if (v == from.RowIdle.ToArgb()) return RowIdle;
+            if (v == from.Chip.ToArgb()) return Chip;
+            if (v == from.Border.ToArgb()) return Border;
             if (v == from.Red.ToArgb()) return Red;
             if (v == accentTextBefore.ToArgb()) return AccentText;
             return c;
         }
 
-        // Windows 11 title bar: dark or light caption buttons, caption and border colours (same as Minibar)
+        // Windows 11 title bar: dark or light caption buttons; the caption takes the top of the page's gradient, so the title bar
+        // and the window read as one piece of glass (same as Refill's premium look)
         public static void ApplyTitleBar(IntPtr h)
         {
             if (h == IntPtr.Zero) return;
@@ -81,16 +89,10 @@ namespace Echoa
             {
                 int dark = IsLight ? 0 : 1;
                 Native.DwmSetWindowAttribute(h, 20, ref dark, 4);     // DWMWA_USE_IMMERSIVE_DARK_MODE
-                int cap, border;
-                switch (Mode)
-                {
-                    case ThemeMode.Oled: cap = 0x000000; border = ColorRef(Hairline); break;   // black caption, #1F1F24 outline
-                    case ThemeMode.Light: cap = ColorRef(Bg); border = ColorRef(Border); break; // warm sand #D8D0C3 caption, #BEB4A4 border
-                    default: cap = ColorRef(Nav); border = unchecked((int)0xFFFFFFFF); break;   // Dark: as before, system border
-                }
+                int cap = ColorRef(P.CanvasTop), border = ColorRef(Hairline);
                 Native.DwmSetWindowAttribute(h, 35, ref cap, 4);      // DWMWA_CAPTION_COLOR
                 Native.DwmSetWindowAttribute(h, 34, ref border, 4);   // DWMWA_BORDER_COLOR
-                int text = IsLight ? ColorRef(Text) : unchecked((int)0xFFFFFFFF);   // DWMWA_TEXT_COLOR: warm ink on Light, default otherwise
+                int text = IsLight ? ColorRef(Text) : unchecked((int)0xFFFFFFFF);   // DWMWA_TEXT_COLOR: dark ink on Light, default otherwise
                 Native.DwmSetWindowAttribute(h, 36, ref text, 4);
             }
             catch { }
@@ -164,11 +166,17 @@ namespace Echoa
         static readonly string UiDisplaySemi = FontExists("Segoe UI Variable Display Semibold") ? "Segoe UI Variable Display Semibold" : null;
 
         // Lexend (built into the exe, same as Minibar): Medium for normal text, Bold for names, headings and buttons
-        public static Font Ui(float size) => AppFonts.Make(AppFonts.Medium, size, false) ?? new Font(UiFamily, size);
-        public static Font UiSemi(float size) => AppFonts.Make(AppFonts.Bold, size, true)
-            ?? (UiSemiFamily != null ? new Font(UiSemiFamily, size) : new Font(UiFamily, size, FontStyle.Bold));
-        public static Font UiTitle(float size) => AppFonts.Make(AppFonts.Bold, size, true)
-            ?? (UiDisplaySemi != null ? new Font(UiDisplaySemi, size) : UiSemi(size));
+        // the size picked in Settings (2.0): every font and every measure in the windows grows or shrinks with it
+        public static float Zoom = 1f;
+        public static readonly int[] ZoomSteps = { 90, 100, 115, 130 };
+        public static int SnapZoom(int pct) { if (pct <= 0) return 100; int best = 100; foreach (var z in ZoomSteps) if (Math.Abs(z - pct) < Math.Abs(best - pct)) best = z; return best; }
+
+        public static Font IconOf(float size) => new Font(IconFont, size * Zoom);
+        public static Font Ui(float size) { size *= Zoom; return AppFonts.Make(AppFonts.Medium, size, false) ?? new Font(UiFamily, size); }
+        public static Font UiSemi(float size) { size *= Zoom; return AppFonts.Make(AppFonts.Bold, size, true)
+            ?? (UiSemiFamily != null ? new Font(UiSemiFamily, size) : new Font(UiFamily, size, FontStyle.Bold)); }
+        public static Font UiTitle(float size) { size *= Zoom; return AppFonts.Make(AppFonts.Bold, size, true)
+            ?? (UiDisplaySemi != null ? new Font(UiDisplaySemi, size) : new Font(UiFamily, size, FontStyle.Bold)); }
 
         // Segoe Fluent Icons / MDL2 glyphs
         public const string GSpeakers = "", GHeadphones = "", GHeadset = "", GBluetooth = "", GMonitor = "",
@@ -210,17 +218,23 @@ namespace Echoa
         public static void Fill(Graphics g, RectangleF r, Color c, float rad)
         {
             if (r.Width < 1 || r.Height < 1) return;
+            c = Glass(c);
+            if (c.A == 0) return;
             using (var p = Surface.RoundPath(r, rad)) g.FillPath(Surface.Brush(c), p);
         }
 
         public static void Stroke(Graphics g, RectangleF r, Color c, float rad, float w = 1)
         {
             if (r.Width < 1 || r.Height < 1) return;
+            c = Glass(c);
+            if (c.A == 0) return;
             using (var p = Surface.RoundPath(r, rad)) g.DrawPath(Surface.PenOf(c, w), p);
         }
 
         public static void Disc(Graphics g, PointF c, float r, Color col)
         {
+            col = Glass(col);
+            if (col.A == 0) return;
             g.FillEllipse(Surface.Brush(col), c.X - r, c.Y - r, 2 * r, 2 * r);
         }
 
@@ -283,46 +297,85 @@ namespace Echoa
 
     enum ThemeMode { Dark, Oled, Light }
 
-    // every colour the UI draws with, per theme. Dark is the original look, value for value.
+    // every colour the UI draws with, per theme. 2.0: Refill's premium look. The page is a deep gradient lit by the accent;
+    // cards, rows, buttons and pills are panes of glass over it. Every surface colour here is still a solid colour (so Mix and
+    // BackColor keep working): it is the glass laid over Bg, and Theme.Glass turns it back into the see-through glass when it
+    // is drawn (Theme.Fill, Stroke, Disc, Surface.DrawCard). Bg itself turns into the gradient (Theme.Back, Theme.Backdrop).
     sealed class Palette
     {
         public ThemeMode Mode;
         public Color Bg, Nav, Card, CardSoft, CardHi, CardHover, RowIdle, NavHover, Field, Chip, Border, Hairline,
             Text, Sub, Dim, Track, ThumbOuter, ThumbEdge, Red, Shadow, MenuBack, MenuHi, MenuSep;
+        // the gradient: top and bottom of the page, how strongly the accent glows in the top right corner (A) and its partner
+        // colour in the bottom left (B), the side menu's shade, the lit edge of raised surfaces and the sunken well
+        public Color CanvasTop, CanvasBottom, NavShade, EdgeTop, EdgeBottom, Well;
+        public int GlowA, GlowB, Grain;
+        // the glass (see-through) for each surface role
+        public Color GCard, GCardSoft, GCardHi, GCardHover, GRowIdle, GNavHover, GChip, GBorder, GHairline, GTrack;
 
         static Color G(int v) => Color.FromArgb(v, v, v);
         static Color H(int rgb) => Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        static Color W(int a) => Color.FromArgb(a, 255, 255, 255);
+        static Color K(int a) => Color.FromArgb(a, 0, 0, 0);
+
+        // a see-through colour laid over a solid one
+        public static Color Over(Color under, Color over)
+        {
+            float a = over.A / 255f;
+            return Color.FromArgb(255, (int)Math.Round(under.R + (over.R - under.R) * a), (int)Math.Round(under.G + (over.G - under.G) * a), (int)Math.Round(under.B + (over.B - under.B) * a));
+        }
+
+        Palette Done()
+        {
+            // (worked out here, not with Theme.Mix: touching Theme while these palettes are made would leave Theme.P empty)
+            Bg = Color.FromArgb((int)(CanvasTop.R + (CanvasBottom.R - CanvasTop.R) * 0.45f), (int)(CanvasTop.G + (CanvasBottom.G - CanvasTop.G) * 0.45f), (int)(CanvasTop.B + (CanvasBottom.B - CanvasTop.B) * 0.45f));
+            Nav = Over(Bg, NavShade);
+            Card = Over(Bg, GCard); CardSoft = Over(Bg, GCardSoft); CardHi = Over(Bg, GCardHi); CardHover = Over(Bg, GCardHover);
+            RowIdle = Over(Bg, GRowIdle); NavHover = Over(Bg, GNavHover); Chip = Over(Bg, GChip);
+            Border = Over(Bg, GBorder); Hairline = Over(Bg, GHairline); Track = Over(Bg, GTrack);
+            return this;
+        }
 
         public static readonly Palette Dark = new Palette
         {
             Mode = ThemeMode.Dark,
-            Bg = G(32), Nav = G(27), Card = G(45), CardSoft = G(39), CardHi = G(52), CardHover = G(58), RowIdle = G(36), NavHover = G(36),
-            Field = G(52), Chip = G(52), Border = G(62), Hairline = Color.Empty,
-            Text = G(242), Sub = G(170), Dim = G(120), Track = G(88), ThumbOuter = G(69), ThumbEdge = G(86), Red = Color.FromArgb(240, 96, 96),
-            Shadow = Color.FromArgb(70, 0, 0, 0), MenuBack = G(40), MenuHi = G(60), MenuSep = G(64),
-        };
+            CanvasTop = H(0x1E1C27), CanvasBottom = H(0x0E0D13), GlowA = 44, GlowB = 30, Grain = 5,
+            NavShade = K(92), EdgeTop = W(34), EdgeBottom = W(7), Well = K(70),
+            GCard = W(13), GCardSoft = W(8), GCardHi = W(21), GCardHover = W(26), GRowIdle = W(5), GNavHover = W(9), GChip = W(18),
+            GBorder = W(30), GHairline = W(17), GTrack = W(30),
+            Field = H(0x121118),
+            Text = H(0xF5F4F8), Sub = H(0xC6C4D0), Dim = H(0x9C9AA8), Red = Color.FromArgb(255, 160, 156),
+            ThumbOuter = H(0xF4F2F8), ThumbEdge = H(0x3A3846),
+            Shadow = Color.FromArgb(90, 0, 0, 0), MenuBack = H(0x1F1E27), MenuHi = H(0x2D2C36), MenuSep = H(0x302F3A),
+        }.Done();
 
-        // Minibar's OLED (Discord Onyx style): pure black canvas, near-black raised surfaces, #1F1F24 hairlines
+        // OLED: still pure black, with a faint glow of the accent and near-black glass
         public static readonly Palette Oled = new Palette
         {
             Mode = ThemeMode.Oled,
-            Bg = H(0x000000), Nav = H(0x000000), Card = H(0x131316), CardSoft = H(0x0D0D10), CardHi = H(0x1A1A1E), CardHover = H(0x202026),
-            RowIdle = H(0x08080A), NavHover = H(0x0D0D10),
-            Field = H(0x131316), Chip = H(0x1A1A1E), Border = H(0x1F1F24), Hairline = H(0x1F1F24),
-            Text = G(242), Sub = G(170), Dim = G(120), Track = H(0x2A2A30), ThumbOuter = H(0x202026), ThumbEdge = H(0x34343C), Red = Color.FromArgb(240, 96, 96),
-            Shadow = Color.FromArgb(0, 0, 0, 0), MenuBack = H(0x0D0D10), MenuHi = H(0x1C1C21), MenuSep = H(0x1F1F24),
-        };
+            CanvasTop = H(0x000000), CanvasBottom = H(0x000000), GlowA = 26, GlowB = 16, Grain = 3,
+            NavShade = K(0), EdgeTop = W(30), EdgeBottom = W(9), Well = W(6),
+            GCard = W(10), GCardSoft = W(6), GCardHi = W(16), GCardHover = W(22), GRowIdle = W(3), GNavHover = W(8), GChip = W(15),
+            GBorder = W(32), GHairline = W(22), GTrack = W(30),
+            Field = H(0x0B0B0E),
+            Text = G(242), Sub = G(178), Dim = G(140), Red = Color.FromArgb(255, 112, 112),
+            ThumbOuter = G(236), ThumbEdge = H(0x2A2A31),
+            Shadow = Color.FromArgb(0, 0, 0, 0), MenuBack = H(0x0E0E12), MenuHi = H(0x1D1D23), MenuSep = H(0x24242B),
+        }.Done();
 
-        // Warm sand/stone beige editorial Light: #D8D0C3 canvas, #CEC5B6 nav, #E5DED2 elevated cards, #BEB4A4 warm hairlines
+        // Light: a soft lilac white lit by the accent, frosted white cards
         public static readonly Palette Light = new Palette
         {
             Mode = ThemeMode.Light,
-            Bg = H(0xD8D0C3), Nav = H(0xCEC5B6), Card = H(0xE5DED2), CardSoft = H(0xDED6C8), CardHi = H(0xDED6C8), CardHover = H(0xC6BCA9),
-            RowIdle = H(0xDED6C8), NavHover = H(0xC6BCA9),
-            Field = H(0xE5DED2), Chip = H(0xCFC6B7), Border = H(0xBEB4A4), Hairline = H(0xBEB4A4),
-            Text = H(0x1A1714), Sub = H(0x574F46), Dim = H(0x665E54), Track = H(0xBFB6A7), ThumbOuter = H(0xF2EDE4), ThumbEdge = H(0xAFA594), Red = H(0xC42B1C),
-            Shadow = Color.FromArgb(26, 26, 20, 14), MenuBack = H(0xE5DED2), MenuHi = H(0xCFC6B7), MenuSep = H(0xBEB4A4),
-        };
+            CanvasTop = H(0xF8F7FC), CanvasBottom = H(0xE9E7F0), GlowA = 62, GlowB = 40, Grain = 4,
+            NavShade = W(120), EdgeTop = W(255), EdgeBottom = K(26), Well = K(10),
+            GCard = W(208), GCardSoft = W(140), GCardHi = W(240), GCardHover = W(170), GRowIdle = W(90), GNavHover = K(9), GChip = K(10),
+            GBorder = K(30), GHairline = K(22), GTrack = K(34),
+            Field = H(0xFFFFFF),
+            Text = H(0x18181D), Sub = H(0x4A4954), Dim = H(0x5A5964), Red = H(0xB3261E),
+            ThumbOuter = H(0xFFFFFF), ThumbEdge = H(0xC9C7D2),
+            Shadow = Color.FromArgb(30, 20, 16, 40), MenuBack = H(0xFFFFFF), MenuHi = H(0xEFEEF4), MenuSep = H(0xE3E2E9),
+        }.Done();
 
         public static Palette For(ThemeMode m) => m == ThemeMode.Oled ? Oled : m == ThemeMode.Light ? Light : Dark;
     }
@@ -612,7 +665,7 @@ namespace Echoa
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
             using (var f = new Font(Theme.IconFont, 9f))
-                TextRenderer.DrawText(e.Graphics, Theme.GCheck, f, e.ImageRectangle, Theme.AccentText,
+                Drawn.Glyph(e.Graphics, Theme.GCheck, f, e.ImageRectangle, Theme.AccentText,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }

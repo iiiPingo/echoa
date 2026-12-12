@@ -12,8 +12,10 @@ namespace Echoa
         static readonly Dictionary<long, Pen> pens = new Dictionary<long, Pen>();
         static readonly Dictionary<long, GraphicsPath> unitPaths = new Dictionary<long, GraphicsPath>();
 
+        // surface colours (Card, CardHi, Border...) paint as glass over the page's gradient; see Theme.Glass
         public static SolidBrush Brush(Color c)
         {
+            c = Theme.Glass(c);
             int key = c.ToArgb();
             if (brushes.TryGetValue(key, out var b)) return b;
             if (brushes.Count >= 256) ClearBrushes();
@@ -24,6 +26,7 @@ namespace Echoa
 
         public static Pen PenOf(Color c, float width = 1f)
         {
+            c = Theme.Glass(c);
             int wMilli = Math.Max(100, (int)Math.Round(width * 100f));
             long key = ((long)(uint)c.ToArgb() << 20) | (uint)wMilli;
             if (pens.TryGetValue(key, out var p)) return p;
@@ -135,103 +138,62 @@ namespace Echoa
             }
         }
 
-        // Elevated card / row with subtle vertical sheen, directional 1px specular top rim, and crisp warm border on Light/OLED.
+        // A card or row: a pane of tinted glass over the page's gradient, a soft sheen on its upper half and a lit edge (bright on
+        // top, darker below). A colour that isn't a surface colour (a popup inside Theme.Opaque) paints solid the same way.
         public static void DrawCard(Graphics g, RectangleF r, Color baseFill, float rad, float scale, float elevation = 1f, bool shadow = false)
         {
             if (r.Width < 1f || r.Height < 1f) return;
             float s = Math.Max(1f, scale);
             elevation = Math.Max(0f, Math.Min(1.5f, elevation));
+            float e1 = Math.Min(1f, elevation);
 
             if (shadow && elevation > 0.05f)
             {
-                Color sh = Theme.IsLight
-                    ? Color.FromArgb((int)Math.Round(18 * Math.Min(1f, elevation)), 30, 24, 16)
-                    : Theme.Mode == ThemeMode.Dark
-                        ? Color.FromArgb((int)Math.Round(44 * Math.Min(1f, elevation)), 0, 0, 0)
-                        : Color.Empty;
-                if (!sh.IsEmpty && sh.A > 0)
+                Color sh = Theme.IsLight ? Color.FromArgb((int)Math.Round(22 * e1), 40, 30, 70) : Color.FromArgb((int)Math.Round(70 * e1), 0, 0, 0);
+                for (int i = 2; i >= 1; i--)
                 {
-                    var sr = new RectangleF(r.X, r.Y + s, r.Width, r.Height + s * 0.5f);
-                    using (var sp = RoundPath(sr, rad + s * 0.5f))
-                        g.FillPath(Brush(sh), sp);
+                    var sr = new RectangleF(r.X - i * 0.5f * s, r.Y + i * s, r.Width + i * s, r.Height + i * s);
+                    using (var sp = RoundPath(sr, rad + i * s))
+                        g.FillPath(Brush(Color.FromArgb(sh.A / (i + 1), sh)), sp);
                 }
             }
 
-            Color top, bottom;
-            if (Theme.IsLight)
-            {
-                Color warmPeak = Color.FromArgb(242, 237, 228); // #F2EDE4
-                top = Theme.Mix(baseFill, warmPeak, 0.30f * Math.Min(1f, elevation));
-                bottom = Theme.Mix(baseFill, Color.FromArgb(206, 197, 182), 0.14f * Math.Min(1f, elevation)); // #CEC5B6
-            }
-            else if (Theme.Mode == ThemeMode.Oled)
-            {
-                top = Theme.Mix(baseFill, Color.FromArgb(44, 44, 52), 0.26f * Math.Min(1f, elevation));
-                bottom = baseFill;
-            }
-            else
-            {
-                top = Theme.Mix(baseFill, Color.White, 0.038f * Math.Min(1f, elevation));
-                bottom = Theme.Mix(baseFill, Color.Black, 0.028f * Math.Min(1f, elevation));
-            }
-
             using (var path = RoundPath(r, rad))
-                FillVerticalGradient(g, path, r, top, bottom);
-
-            // Directional 1px top highlight / catch-light inside the card's upper rim
-            if (elevation > 0.1f && r.Height >= 6f)
             {
-                var inner = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f);
-                Color rimColor = Theme.IsLight
-                    ? Color.FromArgb((int)Math.Round(115 * Math.Min(1f, elevation)), 242, 237, 228) // #F2EDE4 at ~45% alpha
-                    : Color.FromArgb((int)Math.Round((Theme.Mode == ThemeMode.Oled ? 24 : 20) * Math.Min(1f, elevation)), 255, 255, 255);
-                float clipH = Math.Max(2f, Math.Min(rad + 2f * s, r.Height * 0.45f));
-                var st = g.Save();
-                g.SetClip(new RectangleF(r.X, r.Y, r.Width, clipH), CombineMode.Intersect);
-                using (var ip = RoundPath(inner, Math.Max(1f, rad - 0.5f)))
-                    g.DrawPath(PenOf(rimColor, 1f), ip);
-                g.Restore(st);
+                g.FillPath(Brush(baseFill), path);
+                // the sheen: a little extra light at the top that fades out by the middle
+                int sheen = (int)Math.Round((Theme.IsLight ? 70 : Theme.Mode == ThemeMode.Oled ? 7 : 10) * e1);
+                if (sheen > 0 && r.Height >= 6f)
+                    using (var lg = new LinearGradientBrush(new RectangleF(r.X, r.Y - 1f, r.Width, r.Height * 0.6f + 2f), Color.FromArgb(sheen, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                    {
+                        lg.WrapMode = WrapMode.TileFlipXY;
+                        var st = g.Save();
+                        g.SetClip(new RectangleF(r.X, r.Y, r.Width, r.Height * 0.6f), CombineMode.Intersect);
+                        g.FillPath(lg, path);
+                        g.Restore(st);
+                    }
             }
-
-            // Crisp hairline border on OLED (#1F1F24) and Light (#BEB4A4), subtle low-alpha border on Dark when elevated > 1
-            if (!Theme.Hairline.IsEmpty)
-            {
-                var edgeR = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f);
-                using (var ep = RoundPath(edgeR, Math.Max(1f, rad - 0.5f)))
-                    g.DrawPath(PenOf(Theme.Hairline, Math.Max(1f, s)), ep);
-            }
+            if (elevation > 0.1f) Theme.Lit(g, r, rad, s, Math.Min(1f, 0.55f + 0.45f * e1));
         }
 
-        // Luminous accent fill for primary buttons, active pills, and checked toggles ONLY (never volume sliders).
+        // The accent fill for primary buttons, active pills and switched-on toggles (never volume sliders): a lifted gradient with
+        // a lit rim, as in Refill.
         public static void DrawAccentFill(Graphics g, RectangleF r, Color accent, float rad, float scale, float hoverT = 0f, float pressT = 0f)
         {
             if (r.Width < 1f || r.Height < 1f) return;
-            float s = Math.Max(1f, scale);
             hoverT = Motion.Clamp01(hoverT);
             pressT = Motion.Clamp01(pressT);
-
-            Color lifted = Theme.Mix(accent, Color.White, 0.14f + 0.08f * hoverT - 0.07f * pressT);
-            Color deep = Theme.Mix(accent, Color.Black, 0.08f - 0.03f * hoverT + 0.06f * pressT);
-
+            Color top = Theme.Mix(accent, Color.White, 0.20f + 0.10f * hoverT - 0.08f * pressT);
+            Color bottom = Theme.Mix(accent, Color.Black, 0.06f - 0.04f * hoverT + 0.06f * pressT);
             using (var path = RoundPath(r, rad))
-                FillVerticalGradient(g, path, r, lifted, deep);
-
+                FillVerticalGradient(g, path, r, top, bottom);
             if (r.Height >= 6f)
             {
-                var inner = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f);
-                float clipH = Math.Max(2f, Math.Min(rad + 2f * s, r.Height * 0.5f));
-                var st = g.Save();
-                g.SetClip(new RectangleF(r.X, r.Y, r.Width, clipH), CombineMode.Intersect);
-                using (var ip = RoundPath(inner, Math.Max(1f, rad - 0.5f)))
-                    g.DrawPath(PenOf(Color.FromArgb((int)Math.Round(92 * (1f - 0.4f * pressT)), 255, 255, 255), 1f), ip);
-                g.Restore(st);
-            }
-
-            if (Theme.IsLight)
-            {
-                var edgeR = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f);
-                using (var ep = RoundPath(edgeR, Math.Max(1f, rad - 0.5f)))
-                    g.DrawPath(PenOf(Color.FromArgb(46, 20, 16, 12), 1f), ep);
+                var e = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f);
+                using (var p = RoundPath(e, Math.Max(1f, rad - 0.5f)))
+                using (var b = new LinearGradientBrush(new RectangleF(e.X, e.Y - 1, e.Width, e.Height + 2), Color.FromArgb((int)Math.Round(110 * (1f - 0.4f * pressT)), 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f))
+                using (var pen = new Pen(b, 1f))
+                    g.DrawPath(pen, p);
             }
         }
 
@@ -280,8 +242,16 @@ namespace Echoa
             if (fillW >= 1f)
             {
                 var fr = new RectangleF(t.X, t.Y, Math.Max(Math.Min(th, fillW), fillW), th);
+                // the accent brightens toward the knob, with a soft glow while the pointer is on it (as in Refill)
+                if (enabled && muteT < 0.99f && hoverT > 0.02f)
+                    Theme.Halo(g, fr, th / 2f, activeFill, 3.5f * s, (int)Math.Round(60 * hoverT * (1f - muteT)));
                 using (var fp = RoundPath(fr, th / 2f))
-                    g.FillPath(Brush(activeFill), fp);
+                {
+                    if (enabled && fr.Width >= 2f)
+                        using (var lg = new LinearGradientBrush(new RectangleF(fr.X - 1f, fr.Y, fr.Width + 2f, fr.Height), Theme.Mix(activeFill, Color.Black, 0.10f), Theme.Mix(activeFill, Color.White, 0.16f), LinearGradientMode.Horizontal))
+                            g.FillPath(lg, fp);
+                    else g.FillPath(Brush(activeFill), fp);
+                }
             }
 
             // Crisp blooming circular knob

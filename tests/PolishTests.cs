@@ -12,7 +12,7 @@ namespace Echoa
         {
             T("polish: SpringFloat converges without overshoot and preserves velocity on mid-flight retarget", PolishSpringPhysics);
             T("polish: SmoothUi defaults true and round-trips through settings.ini", PolishSmoothUiSetting);
-            T("polish: warm Light palette hexes and contrast safety across Dark, OLED, and Light", PolishPaletteAndContrast);
+            T("polish: lilac Light palette and contrast safety across Dark, OLED, and Light", PolishPaletteAndContrast);
             UI("polish: zero active timer at rest, paired timeEndPeriod(1), and hide/flush shutdown", PolishZeroIdleAndTimerPairing);
             UI("polish: turning off SmoothUi or SPI_GETCLIENTAREAANIMATION snaps immediately", PolishAnimationGates);
         }
@@ -83,22 +83,12 @@ namespace Echoa
         {
             try
             {
-                // Verify exact warm sand Light palette hexes
+                // 2.0: Light follows Refill's soft lilac page, with white glass cards
                 var l = Palette.Light;
-                Check(Theme.Hex(l.Bg) == "#D8D0C3", "Light Bg " + Theme.Hex(l.Bg));
-                Check(Theme.Hex(l.Nav) == "#CEC5B6", "Light Nav " + Theme.Hex(l.Nav));
-                Check(Theme.Hex(l.Card) == "#E5DED2", "Light Card " + Theme.Hex(l.Card));
-                Check(Theme.Hex(l.CardHi) == "#DED6C8", "Light CardHi " + Theme.Hex(l.CardHi));
-                Check(Theme.Hex(l.Chip) == "#CFC6B7", "Light Chip " + Theme.Hex(l.Chip));
-                Check(Theme.Hex(l.CardHover) == "#C6BCA9", "Light CardHover " + Theme.Hex(l.CardHover));
-                Check(Theme.Hex(l.Track) == "#BFB6A7", "Light Track " + Theme.Hex(l.Track));
-                Check(Theme.Hex(l.Border) == "#BEB4A4", "Light Border " + Theme.Hex(l.Border));
-                Check(Theme.Hex(l.Hairline) == "#BEB4A4", "Light Hairline " + Theme.Hex(l.Hairline));
-                Check(Theme.Hex(l.Text) == "#1A1714", "Light Text " + Theme.Hex(l.Text));
-                Check(Theme.Hex(l.Sub) == "#574F46", "Light Sub " + Theme.Hex(l.Sub));
-                Check(Theme.Hex(l.MenuBack) == "#E5DED2", "Light MenuBack " + Theme.Hex(l.MenuBack));
-                Check(Theme.Hex(l.MenuHi) == "#CFC6B7", "Light MenuHi " + Theme.Hex(l.MenuHi));
-                Check(Theme.Hex(l.MenuSep) == "#BEB4A4", "Light MenuSep " + Theme.Hex(l.MenuSep));
+                Check(Theme.Hex(l.CanvasTop) == "#F8F7FC" && Theme.Hex(l.CanvasBottom) == "#E9E7F0", "Light canvas " + Theme.Hex(l.CanvasTop) + " to " + Theme.Hex(l.CanvasBottom));
+                Check(l.Card.GetBrightness() > l.Bg.GetBrightness(), "Light cards are lighter than the page");
+                Check(Theme.Hex(l.Text) == "#18181D", "Light Text " + Theme.Hex(l.Text));
+                Check(Theme.Hex(l.Field) == "#FFFFFF", "Light Field " + Theme.Hex(l.Field));
 
                 var testAccents = Theme.Presets.Concat(new[]
                 {

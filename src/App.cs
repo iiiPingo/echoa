@@ -25,6 +25,7 @@ namespace Echoa
                 if (exit) return;   // asked to close, but Echoa wasn't running
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                FocusRing.Install();
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
                 Application.ThreadException += (o, e) => Log.Crash(e.Exception);
                 AppDomain.CurrentDomain.UnhandledException += (o, e) => Log.Crash(e.ExceptionObject as Exception);
@@ -100,6 +101,7 @@ namespace Echoa
             Theme.SetMode(Theme.ParseMode(S.Theme));
             if (Theme.TryHex(S.Accent, out var accent)) Theme.SetAccent(accent);
             Motion.SetSmoothUi(S.SmoothUi);
+            Theme.Zoom = S.Zoom / 100f;
             try { AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { AppIcon = SystemIcons.Application; }
 
             panel = new EchoaPanel(this);
@@ -133,6 +135,7 @@ namespace Echoa
             tray.OtherMessage = m =>
             {
                 if (m.Msg == Native.WM_SHOWSIP) Safe(() => OpenMain(null, null));
+                else if (Native.WM_MBTHEME != 0 && m.Msg == Native.WM_MBTHEME) Safe(TakeOutsideTheme);
                 else if (m.Msg == Native.WM_EXITECHOA)
                 {
                     // close cleanly after this message is handled, not inside it
@@ -415,6 +418,56 @@ namespace Echoa
             SaveSoon();
             UpdateTray(true);
             panel.Invalidate();
+        }
+
+        // the Size picker: the flyout redraws at the new size; the main window is built again at the same place and page
+        public void SetZoom(int percent)
+        {
+            percent = Theme.SnapZoom(percent);
+            if (percent == S.Zoom) return;
+            S.Zoom = percent;
+            Theme.Zoom = percent / 100f;
+            SaveSoon();
+            panel.Rescale();
+            if (main != null && !main.IsDisposed)
+            {
+                main.Close();
+                OpenMain("Settings", null);
+            }
+        }
+
+        // Minibar's "Apply theme to all apps" wrote theme= and accent= into settings.ini and broadcast Minibar.Theme.v1
+        // (see the drink apps' shared theme contract). Only those two values are read back: everything else in memory may
+        // be newer than the file. They go into S too, so Echoa's next save keeps them instead of writing the old theme back.
+        void TakeOutsideTheme()
+        {
+            var f = Settings.LoadFile(Settings.FilePath, out var error, 4, 100);
+            if (error != null) { Log.Crash(error); return; }
+            OutsideTheme(f, out var mode, out var accent);
+            bool modeChanged = mode != Theme.Mode, accentChanged = accent.ToArgb() != Theme.Accent.ToArgb();
+            if (!modeChanged && !accentChanged) return;
+            var before = Theme.P;
+            var accentBefore = Theme.AccentText;
+            if (accentChanged)
+            {
+                Theme.SetAccent(accent);
+                S.Accent = accent.ToArgb() == Theme.DefaultAccent.ToArgb() ? "" : Theme.Hex(accent);
+            }
+            if (modeChanged)
+            {
+                Theme.SetMode(mode);
+                S.Theme = Theme.ModeName(mode);
+            }
+            UpdateTray(true);
+            panel.ApplyTheme();
+            main?.ApplyTheme(before, accentBefore);
+        }
+
+        // what the file asks for: an empty or unreadable accent, or Echoa's own cocoa, means Echoa's default
+        internal static void OutsideTheme(Settings f, out ThemeMode mode, out Color accent)
+        {
+            mode = Theme.ParseMode(f.Theme);
+            accent = Theme.TryHex(f.Accent, out var a) ? a : Theme.DefaultAccent;
         }
 
         public void SetTheme(ThemeMode m)

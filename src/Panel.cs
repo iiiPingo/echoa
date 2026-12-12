@@ -66,8 +66,8 @@ namespace Echoa
         class Drag { public string Dev, App; public RectangleF Track; public string Key; }
 
         readonly IPanelHost host;
-        readonly float s;
-        readonly Font fName, fCardTitle, fBody, fSmall, fNum, fIcon, fIconSmall, fIconTiny, fFooter;
+        float s;
+        Font fName, fCardTitle, fBody, fSmall, fNum, fIcon, fIconSmall, fIconTiny, fFooter;
         readonly List<Row> rows = new List<Row>();
         readonly List<Group> groups = new List<Group>();
         readonly HashSet<string> peeked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -144,17 +144,7 @@ namespace Echoa
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
-            using (var g = CreateGraphics()) s = g.DpiX / 96f;
-
-            fName = Theme.UiSemi(10f);
-            fCardTitle = Theme.UiSemi(11f);
-            fBody = Theme.Ui(9.5f);
-            fSmall = Theme.Ui(8.5f);
-            fNum = Theme.Ui(9f);
-            fFooter = Theme.Ui(9f);
-            fIcon = new Font(Theme.IconFont, 13f);
-            fIconSmall = new Font(Theme.IconFont, 11f);
-            fIconTiny = new Font(Theme.IconFont, 6.5f);
+            MakeFonts();
 
             scrollAnim.Tick += (o, e) => ScrollTick();
             anim = new Timer { Interval = 8 };
@@ -175,6 +165,33 @@ namespace Echoa
 
             Size = new Size(W, S(200));
             var _ = Handle;   // create the window now so the first open is instant
+        }
+
+        // the scale (screen DPI times the Size picked in Settings) and the fonts made for it
+        void MakeFonts()
+        {
+            using (var g = CreateGraphics()) s = g.DpiX / 96f * Theme.Zoom;
+            fName = Theme.UiSemi(10f);
+            fCardTitle = Theme.UiSemi(11f);
+            fBody = Theme.Ui(9.5f);
+            fSmall = Theme.Ui(8.5f);
+            fNum = Theme.Ui(9f);
+            fFooter = Theme.Ui(9f);
+            fIcon = Theme.IconOf(13f);
+            fIconSmall = Theme.IconOf(11f);
+            fIconTiny = Theme.IconOf(6.5f);
+        }
+
+        // a new Size in Settings: new fonts and measures, laid out again (the next open shows it)
+        public void Rescale()
+        {
+            var old = new[] { fName, fCardTitle, fBody, fSmall, fNum, fFooter, fIcon, fIconSmall, fIconTiny };
+            MakeFonts();
+            foreach (var f in old) f?.Dispose();
+            if (Visible) HidePanel();
+            Width = W;
+            Relayout();
+            Invalidate();
         }
 
         static void SetLease(ref bool held, bool want)
@@ -654,12 +671,12 @@ namespace Echoa
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            g.Clear(Theme.Bg);
             PaintAll(g);
         }
 
         public void PaintAll(Graphics g)
         {
+            Theme.DrawCanvas(g, ClientSize, ClientRectangle, Point.Empty);   // the flyout's own gradient, under every group
             if (npShown) DrawNowPlaying(g);
             var listClip = new Rectangle(0, ListTop, W, viewH);
             var state = g.Save();
@@ -722,11 +739,14 @@ namespace Echoa
             float gh = BtnHover("gear#"), gp = BtnPress("gear#");
             DrawIconHalo(g, gear, S(7), gh, gp);
             var gearText = new Rectangle(gear.X, gear.Y + (int)Math.Round(gp * s), gear.Width, gear.Height);
-            TextRenderer.DrawText(g, Theme.GSettings, fIconSmall, gearText, Theme.Mix(Theme.Sub, Theme.Text, gh), C);
+            Drawn.Glyph(g, Theme.GSettings, fIconSmall, gearText, Theme.Mix(Theme.Sub, Theme.Text, gh), C);
             if (host.MicOn) DrawMic(g);
-            if (!picking && !songCardOpen && npShown && Hov("np#shz")) DrawShazamTooltip(g);
-            if (picking) DrawPicker(g);
-            if (songCardOpen) DrawSongCard(g);
+            using (Theme.Opaque())   // popups cover what's under them
+            {
+                if (!picking && !songCardOpen && npShown && Hov("np#shz")) DrawShazamTooltip(g);
+                if (picking) DrawPicker(g);
+                if (songCardOpen) DrawSongCard(g);
+            }
         }
 
         // ------------------------------------------------------------ mic area (footer)
@@ -746,7 +766,7 @@ namespace Echoa
             if (muted) Theme.Fill(g, mb, Color.FromArgb((int)Math.Round(44 + 28 * mh), Theme.Accent), S(7));
             else DrawIconHalo(g, b, S(7), mh, mp);
             Color gc = mic == null ? Theme.Dim : muted ? Theme.AccentText : Theme.Mix(Theme.Sub, Theme.Text, mh);
-            TextRenderer.DrawText(g, Theme.GMic, fIconSmall, mb, gc, C);
+            Drawn.Glyph(g, Theme.GMic, fIconSmall, mb, gc, C);
             if (muted)
                 using (var p = new Pen(Theme.AccentText, Math.Max(1.6f, s * 1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     g.DrawLine(p, mb.X + S(9), mb.Bottom - S(9), mb.Right - S(9), mb.Y + S(9));
@@ -777,7 +797,7 @@ namespace Echoa
             else
                 TextRenderer.DrawText(g, mic == null ? "No microphone" : mic.Name, fSmall, inner, Theme.Mix(Theme.Sub, Theme.Text, ih), L);
             if (canPick)
-                TextRenderer.DrawText(g, picking ? GChevDown : GChevUp, fIconTiny, Rectangle.FromLTRB(info.Right - S(22), info.Y, info.Right - S(6), info.Bottom), ih > 0.4f ? Theme.Sub : Theme.Dim, C);
+                Drawn.Glyph(g, picking ? GChevDown : GChevUp, fIconTiny, Rectangle.FromLTRB(info.Right - S(22), info.Y, info.Right - S(6), info.Bottom), ih > 0.4f ? Theme.Sub : Theme.Dim, C);
 
             var tb = MicTestBtn;
             bool on = host.MicTesting;
@@ -835,7 +855,7 @@ namespace Echoa
                 var dc = new PointF(row.X + S(14), row.Y + row.Height / 2f);
                 if (def) Theme.Disc(g, dc, S(4), Theme.Accent);
                 else g.DrawEllipse(Surface.PenOf(rh > 0.5f ? Theme.Sub : Theme.Dim, Math.Max(1, s)), dc.X - S(4), dc.Y - S(4), S(8), S(8));
-                TextRenderer.DrawText(g, Theme.GMic, fIconSmall, new Rectangle(row.X + S(26), row.Y, S(24), row.Height), def ? Theme.AccentText : Theme.Sub, C);
+                Drawn.Glyph(g, Theme.GMic, fIconSmall, new Rectangle(row.X + S(26), row.Y, S(24), row.Height), def ? Theme.AccentText : Theme.Sub, C);
                 TextRenderer.DrawText(g, d.Name, def ? fName : fBody, Rectangle.FromLTRB(row.X + S(56), row.Y, row.Right - (d.Muted ? S(62) : S(12)), row.Bottom), def || rh > 0.5f ? Theme.Text : Theme.Sub, L);
                 if (d.Muted) TextRenderer.DrawText(g, "muted", fSmall, Rectangle.FromLTRB(row.Right - S(56), row.Y, row.Right - S(10), row.Bottom), Theme.AccentText, R);
             }
@@ -844,7 +864,7 @@ namespace Echoa
             g.DrawLine(Surface.PenOf(Theme.Border, Math.Max(1, s)), baseR.X + S(12), divY, baseR.Right - S(12), divY);
             float sh = BtnHover("pick#settings");
             if (sh > 0.02f) Theme.Fill(g, sr, Color.FromArgb((int)Math.Round(255 * sh), Theme.CardHover), S(6));
-            TextRenderer.DrawText(g, GSettingsGlyph, fIconTiny, new Rectangle(sr.X + S(26), sr.Y, S(24), sr.Height), sh > 0.5f ? Theme.Text : Theme.Dim, C);
+            Drawn.Glyph(g, GSettingsGlyph, fIconTiny, new Rectangle(sr.X + S(26), sr.Y, S(24), sr.Height), sh > 0.5f ? Theme.Text : Theme.Dim, C);
             TextRenderer.DrawText(g, "Microphone settings", fSmall, Rectangle.FromLTRB(sr.X + S(56), sr.Y, sr.Right - S(10), sr.Bottom), sh > 0.5f ? Theme.Text : Theme.Sub, L);
         }
 
@@ -881,12 +901,12 @@ namespace Echoa
             else g.DrawEllipse(Surface.PenOf(rowHov ? Theme.Sub : Theme.Dim, Math.Max(1, s)), dc.X - S(4), dc.Y - S(4), S(8), S(8));
 
             // device glyph (+ Bluetooth badge)
-            TextRenderer.DrawText(g, Theme.DeviceGlyph(d.FormFactor), fIcon, r.Icon, r.Default ? Theme.Text : Theme.Sub, C);
+            Drawn.Glyph(g, Theme.DeviceGlyph(d.FormFactor), fIcon, r.Icon, r.Default ? Theme.Text : Theme.Sub, C);
             if (d.Bluetooth)
             {
                 var bc = new PointF(r.Icon.Right - S(2), r.Icon.Bottom - S(3));
                 Theme.Disc(g, bc, S(6), r.Default ? Theme.Card : rowHov ? Theme.CardSoft : Theme.Bg);
-                TextRenderer.DrawText(g, Theme.GBluetooth, fIconTiny, new Rectangle((int)bc.X - S(6), (int)bc.Y - S(6), S(12), S(12)), Theme.AccentText, C);
+                Drawn.Glyph(g, Theme.GBluetooth, fIconTiny, new Rectangle((int)bc.X - S(6), (int)bc.Y - S(6), S(12), S(12)), Theme.AccentText, C);
             }
 
             // name + sub
@@ -914,7 +934,7 @@ namespace Echoa
             float mh = BtnHover(r.Key + "#mute"), mp = BtnPress(r.Key + "#mute");
             DrawIconHalo(g, r.Mute, S(6), mh, mp);
             var muteR = new Rectangle(r.Mute.X, r.Mute.Y + (int)Math.Round(mp * 0.8f * s), r.Mute.Width, r.Mute.Height);
-            TextRenderer.DrawText(g, Theme.VolumeGlyph(d.Vol, d.Muted), fIconSmall, muteR, d.Muted ? Theme.Dim : Theme.Mix(Theme.Sub, Theme.Text, mh), C);
+            Drawn.Glyph(g, Theme.VolumeGlyph(d.Vol, d.Muted), fIconSmall, muteR, d.Muted ? Theme.Dim : Theme.Mix(Theme.Sub, Theme.Text, mh), C);
 
             float cap = host.CapOf(d.Id);
             if (cap < 1f)
@@ -1000,7 +1020,7 @@ namespace Echoa
             }
             Theme.Fill(g, gr, Theme.AccentSoft, S(6));
             if (listen) Icons.Shazam(g, RectangleF.Inflate(gr, -S(9), -S(9)), Theme.AccentText);
-            else TextRenderer.DrawText(g, Theme.GMusic, fIconSmall, gr, Theme.AccentText, C);
+            else Drawn.Glyph(g, Theme.GMusic, fIconSmall, gr, Theme.AccentText, C);
         }
 
         void DrawShazamButton(Graphics g, Rectangle b, float hotT, float pressT)
@@ -1094,7 +1114,7 @@ namespace Echoa
                         DrawIconHalo(g, b, b.Width / 2f, h, p);
                         string glyph = kv.Key == "np#prev" ? Theme.GPrev : kv.Key == "np#next" ? Theme.GNext : np != null && np.Playing ? Theme.GPause : Theme.GPlay;
                         var br = new Rectangle(b.X, b.Y + (int)Math.Round(p * 0.8f * s), b.Width, b.Height);
-                        TextRenderer.DrawText(g, glyph, kv.Key == "np#play" ? fIcon : fIconSmall, br, Theme.Mix(Theme.Sub, Theme.Text, h), C);
+                        Drawn.Glyph(g, glyph, kv.Key == "np#play" ? fIcon : fIconSmall, br, Theme.Mix(Theme.Sub, Theme.Text, h), C);
                         break;
                 }
             }
@@ -1317,12 +1337,12 @@ namespace Echoa
                 if (a.Muted) g.DrawImage(a.Icon, iconR, 0, 0, a.Icon.Width, a.Icon.Height, GraphicsUnit.Pixel, Faded);
                 else g.DrawImage(a.Icon, iconR);
             }
-            else TextRenderer.DrawText(g, a.System ? Theme.GSystem : Theme.GApp, fIconSmall, Rectangle.Inflate(iconR, S(2), S(2)), a.Muted ? Theme.Dim : Theme.Sub, C);
+            else Drawn.Glyph(g, a.System ? Theme.GSystem : Theme.GApp, fIconSmall, Rectangle.Inflate(iconR, S(2), S(2)), a.Muted ? Theme.Dim : Theme.Sub, C);
             if (a.Muted)
             {
                 var mc = new PointF(iconR.Right - S(1), iconR.Bottom - S(1));
                 Theme.Disc(g, mc, S(6), Theme.Card);
-                TextRenderer.DrawText(g, Theme.GMute, fIconTiny, new Rectangle((int)mc.X - S(6), (int)mc.Y - S(6), S(12), S(12)), Theme.Sub, C);
+                Drawn.Glyph(g, Theme.GMute, fIconTiny, new Rectangle((int)mc.X - S(6), (int)mc.Y - S(6), S(12), S(12)), Theme.Sub, C);
             }
             var nameR = Rectangle.FromLTRB(r.R.X + S(84), r.R.Y, r.Zone.X - S(4), r.R.Bottom);
             TextRenderer.DrawText(g, a.Name, fBody, nameR, a.Muted ? Theme.Dim : a.Active ? Theme.Text : Theme.Sub, L);

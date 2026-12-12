@@ -47,6 +47,8 @@ namespace Echoa
         public void UnhideApp(string exe) { }
         public void SettingsChanged() { }
         public void SetAccent(Color c) { }
+        public int ZoomSet;
+        public void SetZoom(int percent) { ZoomSet = percent; S.Zoom = percent; }
         public bool ShazamOn => S.ShazamButton;
         public ShazamPhase ShazamPhase { get; set; }
         public ShazamFind ShazamFound { get; set; }
@@ -86,7 +88,7 @@ namespace Echoa
         {
             "; Echoa settings. Echoa rewrites this file; edit it while Echoa is closed.",
             "volumememory=1", "appmemory=0", "scrolltray=1", "scrollstep=5", "blocksteal=1", "rules=1", "limits=1", "rampup=0",
-            "nowplaying=1", "accent=#123456", "theme=oled", "simpleflyout=1", "micfooter=0", "sidebarcollapsed=1", "shazambutton=0", "smoothui=1", "window=-8,10,-1200,-700",
+            "nowplaying=1", "accent=#123456", "theme=oled", "simpleflyout=1", "micfooter=0", "sidebarcollapsed=1", "shazambutton=0", "smoothui=1", "zoom=115", "window=-8,10,-1200,-700",
             "dev.{id}=hide=1|nosteal=0|vol=0.37|cap=0.8|auto=1|fallback={other}|name=Desk|label=Speakers",
             "app.spotify.exe=0.42", "hideapp.game.exe=Game",
         };
@@ -95,6 +97,8 @@ namespace Echoa
         static int Main(string[] args)
         {
             Log.DirOverride = Path.Combine(Path.GetTempPath(), "EchoaTests-log-" + Guid.NewGuid().ToString("N"));
+            // Mono can't draw the built-in fonts in controls: use Lexend installed on the machine (copy src/fonts to ~/.fonts)
+            if (!OnWindows) AppFonts.UseInstalled("Lexend Medium", "Lexend");
             // read-only: does this file come back exactly the same through Echoa's parser?
             if (args.Length == 2 && args[0] == "--format-check")
             {
@@ -135,6 +139,7 @@ namespace Echoa
             RunSidebar();
             RunShazam();
             RunPolish();
+            RunPremium();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed;
         }

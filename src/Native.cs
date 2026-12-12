@@ -10,6 +10,8 @@ namespace Echoa
         public static readonly int WM_SHOWSIP = RegisterWindowMessage("Echoa.Show.v1");
         public static readonly int WM_EXITECHOA = RegisterWindowMessage("Echoa.Exit.v1");   // "Echoa.exe --exit" (Minibar's Stop / updates)
         public static readonly int WM_TASKBARCREATED = RegisterWindowMessage("TaskbarCreated");
+        public static readonly int WM_MBTHEME = Msg("Minibar.Theme.v1");   // Minibar's "Apply theme to all apps" (broadcast)
+        static int Msg(string name) { try { return RegisterWindowMessage(name); } catch { return 0; } }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string s);
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);

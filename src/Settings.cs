@@ -26,7 +26,7 @@ namespace Echoa
     class Settings
     {
         public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Echoa");
-        static string FilePath => Path.Combine(Dir, "settings.ini");
+        internal static string FilePath => Path.Combine(Dir, "settings.ini");
 
         public bool VolumeMemory = true;
         public bool AppMemory = true;
@@ -43,6 +43,7 @@ namespace Echoa
         public bool MicFooter = true;    // mic mute + level test in the flyout footer
         public bool SidebarCollapsed;    // main window's sidebar folded to icons
         public bool ShazamButton = true; // "what song is this?" button in the flyout
+        public int Zoom = 100;           // text and layout size in percent: 90, 100, 115 or 130 (2.0)
         public bool SmoothUi = true;     // smooth animations and scrolling (0 = instant, lower CPU)
         public int WinX, WinY, WinW, WinH;   // main window bounds (W/H negative = maximized; 0 = default)
         public readonly Dictionary<string, DevPrefs> Devices = new Dictionary<string, DevPrefs>(StringComparer.OrdinalIgnoreCase);
@@ -152,6 +153,7 @@ namespace Echoa
                             case "sidebarcollapsed": s.SidebarCollapsed = v == "1"; break;
                             case "shazambutton": s.ShazamButton = v != "0"; break;
                             case "smoothui": s.SmoothUi = v != "0"; break;
+                            case "zoom": if (int.TryParse(v, out int zm)) s.Zoom = Echoa.Theme.SnapZoom(zm); break;
                             case "window":
                                 var wv = v.Split(',');
                                 if (wv.Length == 4 && int.TryParse(wv[0], out int wx) && int.TryParse(wv[1], out int wy) && int.TryParse(wv[2], out int ww) && int.TryParse(wv[3], out int wh))
@@ -210,6 +212,7 @@ namespace Echoa
                 "sidebarcollapsed=" + B(SidebarCollapsed),
                 "shazambutton=" + B(ShazamButton),
                 "smoothui=" + B(SmoothUi),
+                "zoom=" + Zoom,
                 "window=" + WinX + "," + WinY + "," + WinW + "," + WinH,
             };
             foreach (var kv in Devices.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))

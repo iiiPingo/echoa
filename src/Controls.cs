@@ -52,6 +52,9 @@ namespace Echoa
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         }
         protected int S(float v) => (int)Math.Round(v * s);
+        // the focus ring shows only when the keyboard moved the focus here (see FocusRing)
+        protected bool Ring => FocusRing.Show(this);
+        public bool TakesFocus { get => GetStyle(ControlStyles.Selectable); set { SetStyle(ControlStyles.Selectable, value); TabStop = value; } }
     }
 
     class DarkBox : Panel
@@ -79,7 +82,7 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Theme.Bg);
+            Theme.Back(g, this);
             float focusT = Motion.Tween(this, "focus", Box.Focused ? 1f : 0f, 140f);
             float hovT = Motion.Tween(this, "hov", hover ? 1f : 0f, 130f);
             float inset = Math.Max(2f, 2f * s);
@@ -109,6 +112,14 @@ namespace Echoa
             Height = S(28);
         }
         public bool On { get => on; set { if (on != value) { on = value; Invalidate(); } } }
+        const TextFormatFlags HintFlags = TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        // the height that shows the whole hint at this width (it wraps onto as many lines as it needs)
+        public int HeightFor(int width)
+        {
+            if (Hint == null) return S(28);
+            var sz = TextRenderer.MeasureText(Hint, fHint, new Size(Math.Max(1, width - S(54)), 10000), HintFlags);
+            return S(24) + S(2) + Math.Max(fHint.Height, sz.Height) + S(2);
+        }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = down = false; Invalidate(); }
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left && Enabled) { down = true; Invalidate(); } }
@@ -126,12 +137,12 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
 
             float t = Motion.Spring(this, "on", on ? 1f : 0f, 34f, out float vel);
             float hovT = Motion.Tween(this, "hov", hover && Enabled ? 1f : 0f, 130f);
             float pressT = Motion.Tween(this, "press", down && Enabled ? 1f : 0f, 80f);
-            float focusT = Motion.Tween(this, "focus", Focused ? 1f : 0f, 130f);
+            float focusT = Motion.Tween(this, "focus", Ring ? 1f : 0f, 130f);
 
             int top = Hint != null ? S(2) : (Height - S(22)) / 2;
             var pill = new RectangleF(S(2), top, S(42), S(22));
@@ -140,10 +151,9 @@ namespace Echoa
             // Off-track base
             if (t < 0.99f)
             {
-                Color offFill = !Enabled ? Theme.CardSoft : Theme.Mix(Theme.CardSoft, Theme.CardHover, 0.55f * hovT);
-                Theme.Fill(g, pill, offFill, rad);
-                Color offBorder = !Enabled ? Theme.Border : Theme.Mix(Theme.Border, Theme.Sub, 0.55f * hovT);
-                Theme.Stroke(g, pill, offBorder, rad, Math.Max(1f, s));
+                // a sunken well, a little lighter under the pointer
+                Theme.Well(g, pill, rad, s);
+                if (Enabled && hovT > 0.01f) Theme.Fill(g, pill, Color.FromArgb((int)Math.Round(255 * 0.55f * hovT), Theme.CardSoft), rad);
             }
             // Luminous accent on-track crossfade
             if (t > 0.01f)
@@ -186,8 +196,7 @@ namespace Echoa
             var tr = new Rectangle(S(54), (int)pill.Y - S(1), Math.Max(0, Width - S(54)), S(24));
             TextRenderer.DrawText(g, Text, Font, tr, Enabled ? ForeColor : Theme.Dim, Ux.L);
             if (Hint != null)
-                TextRenderer.DrawText(g, Hint, fHint, new Rectangle(S(54), tr.Bottom, Math.Max(0, Width - S(54)), Math.Max(0, Height - tr.Bottom)), Theme.Dim,
-                    TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, Hint, fHint, new Rectangle(S(54), tr.Bottom + S(1), Math.Max(0, Width - S(54)), Math.Max(0, Height - tr.Bottom)), Theme.Dim, HintFlags);
         }
         protected override void Dispose(bool disposing) { if (disposing) { Font.Dispose(); fHint.Dispose(); } base.Dispose(disposing); }
     }
@@ -217,11 +226,11 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
 
             float hovT = Motion.Tween(this, "hov", hover && Enabled ? 1f : 0f, 130f);
             float pressT = Motion.Tween(this, "press", down && Enabled ? 1f : 0f, 80f);
-            float focusT = Motion.Tween(this, "focus", Focused && Enabled ? 1f : 0f, 130f);
+            float focusT = Motion.Tween(this, "focus", Ring && Enabled ? 1f : 0f, 130f);
 
             float dy = pressT * Math.Max(1f, 1f * s);
             float pad = Math.Max(1f, 1.5f * s);
@@ -323,12 +332,12 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
 
             bool open = DroppedDown;
             float hovT = Motion.Tween(this, "hov", (hover || open) && Enabled ? 1f : 0f, 130f);
             float pressT = Motion.Tween(this, "press", down && Enabled ? 1f : 0f, 80f);
-            float focusT = Motion.Tween(this, "focus", (open || Focused) && Enabled ? 1f : 0f, 140f);
+            float focusT = Motion.Tween(this, "focus", (open || Ring) && Enabled ? 1f : 0f, 140f);
             float openRot = Motion.Spring(this, "open", open ? 1f : 0f, 32f);
 
             float inset = Math.Max(1.5f, 1.5f * s);
@@ -429,10 +438,10 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
             float hovT = Motion.Spring(this, "hov", (hover || drag) && Enabled ? 1f : 0f, 34f);
             float pressT = Motion.Tween(this, "press", drag && Enabled ? 1f : 0f, 80f);
-            Surface.DrawVolumeSlider(g, Track, val, Enabled, hovT, pressT, 0f, s, Focused);
+            Surface.DrawVolumeSlider(g, Track, val, Enabled, hovT, pressT, 0f, s, Ring);
             string txt = val >= 0.995f ? "No limit" : ((int)Math.Round(val * 100)) + "%";
             TextRenderer.DrawText(g, txt, Font, new Rectangle(Width - S(70), 0, S(70), Height), Enabled ? Theme.Text : Theme.Dim, Ux.R);
         }
@@ -473,7 +482,7 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
             if (items.Count == 0)
             {
                 var er = new RectangleF(0, 0, Width - S(8), RowH - S(4));
@@ -593,13 +602,12 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
 
-            float focusT = Motion.Tween(this, "focus", Focused ? 1f : 0f, 130f);
+            float focusT = Motion.Tween(this, "focus", Ring ? 1f : 0f, 130f);
             float inset = Math.Max(1.5f, 1.5f * s);
             var track = new RectangleF(inset, inset, Width - inset * 2f, Height - inset * 2f);
-            Theme.Fill(g, track, Theme.CardSoft, S(8));
-            Theme.Stroke(g, track, Theme.Border, S(8), Math.Max(1f, s));
+            Theme.Well(g, track, S(8), s);
             Surface.DrawFocusRing(g, track, S(8), s, focusT);
 
             // Hover tint on non-selected cells
@@ -619,7 +627,7 @@ namespace Echoa
             float pillX = Motion.Spring(this, "selX", targetCell.X, 34f);
             float pressT = Motion.Tween(this, "press", down == index ? 1f : 0f, 80f);
             var pill = new RectangleF(pillX, targetCell.Y + pressT * 0.6f * s, targetCell.Width, targetCell.Height - pressT * 0.6f * s);
-            Surface.DrawCard(g, pill, Theme.Card, S(6), s, 1.05f, shadow: true);
+            Surface.DrawCard(g, pill, Theme.CardHi, S(6), s, 1.05f, shadow: true);
 
             var bar = new RectangleF(pill.X + pill.Width / 2f - S(9), pill.Bottom - S(4), S(18), S(2.5f));
             Surface.DrawAccentFill(g, bar, Theme.Accent, S(1.25f), s);
@@ -647,7 +655,7 @@ namespace Echoa
         {
             Height = S(36);
             Cursor = Cursors.Hand;
-            fIcon = new Font(Theme.IconFont, 10f);
+            fIcon = Theme.IconOf(10f);
         }
         int CellW => Math.Max(1, Math.Min(S(36), Width / Count));
         Rectangle Cell(int i) => new Rectangle(i * CellW, 0, CellW, S(36));
@@ -657,7 +665,7 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
             float k = CellW / (float)S(36);
             for (int i = 0; i < Count; i++)
             {
@@ -686,7 +694,7 @@ namespace Echoa
                 {
                     var cr = new RectangleF(center.X - swatchR, center.Y - swatchR, swatchR * 2f, swatchR * 2f);
                     Surface.DrawCard(g, cr, Theme.Mix(Theme.Card, Theme.CardHover, hovT), swatchR, s, 0.9f);
-                    TextRenderer.DrawText(g, "\uE710", fIcon, c, i == hover ? Theme.Text : Theme.Sub, Ux.C);
+                    Drawn.Glyph(g, "\uE710", fIcon, c, i == hover ? Theme.Text : Theme.Sub, Ux.C);
                 }
                 else
                 {

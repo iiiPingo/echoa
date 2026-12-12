@@ -26,6 +26,7 @@ namespace Echoa
         void SettingsChanged();
         void SetAccent(Color c);
         void SetTheme(ThemeMode m);
+        void SetZoom(int percent);           // the Size picker in Settings (2.0): rebuilds the windows at the new size
         void SaveSoon();                     // settings changed outside the toggles (sidebar state)
         List<ShazamFind> Shazams { get; }    // songs found, oldest first
         void ForgetShazam(ShazamFind f);
@@ -53,8 +54,8 @@ namespace Echoa
             fName = Theme.UiSemi(10f);
             fSmall = Theme.Ui(8.5f);
             fNum = Theme.Ui(9f);
-            fIcon = new Font(Theme.IconFont, 13f);
-            fIconSmall = new Font(Theme.IconFont, 11f);
+            fIcon = Theme.IconOf(13f);
+            fIconSmall = Theme.IconOf(11f);
             sc = new SmoothScroller(this, () => ContentH - Height);
         }
 
@@ -72,7 +73,7 @@ namespace Echoa
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
             var rows = Rows;
             if (rows.Count == 0)
             {
@@ -95,7 +96,7 @@ namespace Echoa
                 var dc = new PointF(r.X + S(14), r.Y + S(19));
                 if (def) Theme.Disc(g, dc, S(4), Theme.Accent);
                 else g.DrawEllipse(Surface.PenOf(hov ? Theme.Sub : Theme.Dim, Math.Max(1, s)), dc.X - S(4), dc.Y - S(4), S(8), S(8));
-                TextRenderer.DrawText(g, Theme.GMic, fIcon, new Rectangle(r.X + S(26), r.Y + S(7), S(24), S(24)), def ? Theme.Text : Theme.Sub, Ux.C);
+                Drawn.Glyph(g, Theme.GMic, fIcon, new Rectangle(r.X + S(26), r.Y + S(7), S(24), S(24)), def ? Theme.Text : Theme.Sub, Ux.C);
                 int nx = r.X + S(56);
                 int nw = Math.Min(r.Width - S(160), TextRenderer.MeasureText(g, d.Name, fName, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + S(2));
                 TextRenderer.DrawText(g, d.Name, fName, new Rectangle(nx, r.Y + S(7), nw, S(24)), Theme.Text, Ux.L);
@@ -109,7 +110,7 @@ namespace Echoa
                 float mPr = Motion.Tween(this, "mp:" + d.Id, mp ? 1f : 0f, 80f);
                 if (mHov > 0.02f) Theme.Fill(g, new RectangleF(mr.X, mr.Y + mPr * 0.8f * s, mr.Width, mr.Height), Color.FromArgb((int)Math.Round(255 * mHov), Theme.CardHover), S(6));
                 var muteTxtR = new Rectangle(mr.X, mr.Y + (int)Math.Round(mPr * 0.8f * s), mr.Width, mr.Height);
-                TextRenderer.DrawText(g, d.Muted ? Theme.GMute : Theme.GMic, fIconSmall, muteTxtR, d.Muted ? Theme.AccentText : Theme.Mix(Theme.Sub, Theme.Text, mHov), Ux.C);
+                Drawn.Glyph(g, d.Muted ? Theme.GMute : Theme.GMic, fIconSmall, muteTxtR, d.Muted ? Theme.AccentText : Theme.Mix(Theme.Sub, Theme.Text, mHov), Ux.C);
 
                 var z = Zone(r);
                 bool slHot = hover == d.Id + "#slider" || dragId == d.Id;
@@ -252,7 +253,7 @@ namespace Echoa
             fName = Theme.Ui(10f);
             fNameSemi = Theme.UiSemi(10f);
             fSmall = Theme.Ui(8.5f);
-            fIcon = new Font(Theme.IconFont, 12f);
+            fIcon = Theme.IconOf(12f);
             sc = new SmoothScroller(this, () => Math.Max(0, items.Count * RowH - Height));
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.Selectable, true);
@@ -272,7 +273,7 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
 
             int selIndex = items.FindIndex(x => x.Id == Selected);
             for (int i = 0; i < items.Count; i++)
@@ -292,6 +293,7 @@ namespace Echoa
                 var pill = new RectangleF(sr.X, glideY, sr.Width, sr.Height);
                 Surface.DrawCard(g, pill, Theme.Card, S(8), s, 1.0f);
                 var bar = new RectangleF(pill.X + S(1), pill.Y + S(13), S(3), pill.Height - S(26));
+                Theme.Halo(g, bar, S(1.5f), Theme.Accent, S(4), 70);
                 Surface.DrawAccentFill(g, bar, Theme.Accent, S(1.5f), s);
             }
 
@@ -302,7 +304,7 @@ namespace Echoa
                 var it = items[i];
                 bool sel = i == selIndex;
                 Color c = it.Connected ? (sel ? Theme.AccentText : Theme.Sub) : Theme.Dim;
-                TextRenderer.DrawText(g, it.Glyph, fIcon, new Rectangle(r.X + S(10), r.Y, S(26), r.Height), c, Ux.C);
+                Drawn.Glyph(g, it.Glyph, fIcon, new Rectangle(r.X + S(10), r.Y, S(26), r.Height), c, Ux.C);
                 TextRenderer.DrawText(g, it.Title, sel ? fNameSemi : fName, new Rectangle(r.X + S(44), r.Y + S(6), Math.Max(0, r.Width - S(50)), r.Height / 2 - S(2)), it.Connected ? Theme.Text : Theme.Sub, Ux.L);
                 TextRenderer.DrawText(g, it.Sub, fSmall, new Rectangle(r.X + S(44), r.Y + r.Height / 2, Math.Max(0, r.Width - S(50)), r.Height / 2 - S(6)), Theme.Dim, Ux.L);
             }
@@ -347,6 +349,8 @@ namespace Echoa
             {
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
             }
+            // the page's gradient stays put while the settings scroll over it
+            protected override void OnPaintBackground(PaintEventArgs e) { if (!Theme.Backdrop(e.Graphics, this, e.ClipRectangle)) base.OnPaintBackground(e); }
         }
 
         public SmoothScrollHost(float scale, int totalHeight)
@@ -392,7 +396,10 @@ namespace Echoa
             int top = -sc.Value;
             int w = Math.Max(100, Width - (contentHeight > Height ? (int)Math.Round(10 * s) : 0));
             if (Body.Top != top || Body.Width != w)
+            {
                 Body.SetBounds(0, top, w, Math.Max(contentHeight, Height));
+                Body.Invalidate(true);   // the gradient behind stays where it is, so the moved content is drawn over it again
+            }
         }
 
         protected override void OnResize(EventArgs e)
@@ -405,7 +412,7 @@ namespace Echoa
         protected override void OnPaint(PaintEventArgs e)
         {
             SyncBodyTop();
-            e.Graphics.Clear(BackColor);
+            Theme.Back(e.Graphics, this);
         }
 
         protected override void WndProc(ref Message m)
@@ -494,7 +501,7 @@ namespace Echoa
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
             float t = Motion.Tween(this, "pageFade", 1f, 160f);
             int slidePx = (int)Math.Round(7f * s);
             DrawAlpha(g, bmpOut, 0, (int)Math.Round(-dir * slidePx * 0.65f * t), (1f - t) * 0.7f);
@@ -602,7 +609,7 @@ namespace Echoa
             ForeColor = Theme.Text;
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            using (var g = CreateGraphics()) s = g.DpiX / 96f;
+            using (var g = CreateGraphics()) s = g.DpiX / 96f * Theme.Zoom;
 
             sidebarCollapsed = app.S.SidebarCollapsed;
             curNavW = animFromW = animTargetW = sidebarCollapsed ? CollapsedNavW : ExpandedNavW;
@@ -616,7 +623,7 @@ namespace Echoa
             fNav = Theme.Ui(10f);
             fNavSemi = Theme.UiSemi(10f);
             fLogo = Theme.UiTitle(13f);
-            fNavIcon = new Font(Theme.IconFont, 10.5f);
+            fNavIcon = Theme.IconOf(10.5f);
 
             tip = new ToolTip { InitialDelay = 350, ReshowDelay = 100, AutoPopDelay = 4000, OwnerDraw = true };
             tip.Popup += (o, e) =>
@@ -682,10 +689,10 @@ namespace Echoa
         Panel NewPage(string title, string subtitle)
         {
             var c = ContentFor(NavW);
-            var p = new Panel { Location = c.Location, Size = c.Size, BackColor = Theme.Bg, Visible = false, Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
-            p.Controls.Add(new Label { Text = title, Font = fTitle, ForeColor = Theme.Text, AutoSize = true, Location = new Point(0, 0), BackColor = Theme.Bg });
+            var p = new SPanel { Location = c.Location, Size = c.Size, BackColor = Theme.Bg, Visible = false, Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+            p.Controls.Add(new SLabel { Text = title, Font = fTitle, ForeColor = Theme.Text, AutoSize = true, Location = new Point(0, 0), BackColor = Theme.Bg });
             if (subtitle != null)
-                p.Controls.Add(new Label { Text = subtitle, Font = fSmall, ForeColor = Theme.Sub, AutoSize = false, Size = new Size(c.Width, S(20)), Location = new Point(0, S(36)), BackColor = Theme.Bg, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right });
+                p.Controls.Add(new SLabel { Text = subtitle, Font = fSmall, ForeColor = Theme.Sub, AutoSize = false, Size = new Size(c.Width, S(20)), Location = new Point(0, S(36)), BackColor = Theme.Bg, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right });
             Controls.Add(p);
             pagePanels.Add(p);
             return p;
@@ -693,7 +700,7 @@ namespace Echoa
 
         Label Lbl(Control p, string text, int x, int y, int w, int h, Color? color = null, Font f = null)
         {
-            var l = new Label { Text = text, Font = f ?? fBody, ForeColor = color ?? Theme.Text, BackColor = Theme.Bg, AutoSize = false, Location = new Point(x, y), Size = new Size(w, h), UseMnemonic = false, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            var l = new SLabel { Text = text, Font = f ?? fBody, ForeColor = color ?? Theme.Text, BackColor = Theme.Bg, AutoSize = false, Location = new Point(x, y), Size = new Size(w, h), UseMnemonic = false, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             p.Controls.Add(l);
             return l;
         }
@@ -722,42 +729,47 @@ namespace Echoa
             pick.SelectedChanged += BindDevice;
             p.Controls.Add(pick);
 
-            int x = lw + S(22), w = p.Width - x, y = top;
-            dTitle = Lbl(p, "", x, y, w, S(28), Theme.Text, Theme.UiTitle(13f));
-            dWin = Lbl(p, "", x, y + S(28), w, S(20), Theme.Dim, fSmall);
+            // the chosen device's options sit on one glass card beside the list (2.0)
+            var card = new CardPanel(s) { Location = new Point(lw + S(18), top), Size = new Size(p.Width - lw - S(18), S(470)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            p.Controls.Add(card);
+            int x = S(20), w = card.Width - S(40), y = S(16);
+            dTitle = Lbl(card, "", x, y, w, S(28), Theme.Text, Theme.UiTitle(13f));
+            dWin = Lbl(card, "", x, y + S(28), w, S(20), Theme.Dim, fSmall);
             y += S(58);
-            Lbl(p, "Name in Echoa", x, y, w, S(20), Theme.Sub, fSmall);
+            Lbl(card, "Name in Echoa", x, y, w, S(20), Theme.Sub, fSmall);
             dName = new DarkBox(s) { Location = new Point(x, y + S(22)), Size = new Size(w, S(34)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             dName.Box.KeyDown += (o, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveName(); } };
             dName.Box.LostFocus += (o, e) => SaveName();
-            p.Controls.Add(dName);
+            card.Controls.Add(dName);
             y += S(68);
-            dShow = Tg(p, "Show in the flyout", x, y, w);
+            dShow = Tg(card, "Show in the flyout", x, y, w);
             dShow.Changed += () => EditPrefs(pr => pr.Hidden = !dShow.On);
             y += S(34);
-            dAuto = Tg(p, "Make it the output when it connects", x, y, w);
+            dAuto = Tg(card, "Make it the output when it connects", x, y, w);
             dAuto.Changed += () => EditPrefs(pr => pr.AutoDefault = dAuto.On);
             y += S(38);
-            Lbl(p, "When it disconnects, switch to", x, y, w, S(20), Theme.Sub, fSmall);
+            Lbl(card, "When it disconnects, switch to", x, y, w, S(20), Theme.Sub, fSmall);
             dFallback = new DarkCombo(s) { Location = new Point(x, y + S(22)), Width = w, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             dFallback.SelectedIndexChanged += (o, e) => { if (dFallback.SelectedItem is ComboItem ci) EditPrefs(pr => pr.Fallback = ci.Id ?? ""); };
-            p.Controls.Add(dFallback);
+            card.Controls.Add(dFallback);
             y += S(64);
-            dSteal = Tg(p, "Don't let it take over when it connects", x, y, w);
+            dSteal = Tg(card, "Don't let it take over when it connects", x, y, w);
             dSteal.Changed += () => EditPrefs(pr => pr.NoSteal = dSteal.On);
             y += S(40);
-            Lbl(p, "Volume limit", x, y, w, S(20), Theme.Sub, fSmall);
+            Lbl(card, "Volume limit", x, y, w, S(20), Theme.Sub, fSmall);
             dCap = new CapSlider(s) { Location = new Point(x - S(10), y + S(20)), Width = w + S(10), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
             dCap.Changed += final => { if (final) EditPrefs(pr => pr.Cap = dCap.Value >= 0.995f ? 1f : dCap.Value); };
-            p.Controls.Add(dCap);
-            capHint = Lbl(p, "Volume limits are off. Turn them on in Settings.", x, y + S(52), w, S(20), Theme.Dim, fSmall);
+            card.Controls.Add(dCap);
+            capHint = Lbl(card, "Volume limits are off. Turn them on in Settings.", x, y + S(52), w, S(20), Theme.Dim, fSmall);
             y += S(82);
             dTest = new FlatBtn("Play test sound", s) { Location = new Point(x, y), Width = S(140) };
             dTest.Click += (o, e) => { if (pick.Selected != null) app.PlayTest(pick.Selected); };
             dDefault = new FlatBtn("Make default", s, primary: true) { Location = new Point(x + S(150), y), Width = S(130) };
             dDefault.Click += (o, e) => { if (pick.Selected != null) { app.SetDefault(pick.Selected); BindDevice(); } };
-            p.Controls.Add(dTest);
-            p.Controls.Add(dDefault);
+            card.Controls.Add(dTest);
+            card.Controls.Add(dDefault);
+            card.Height = y + dTest.Height + S(20);
+            foreach (Control c in card.Controls) c.BackColor = Theme.Card;
         }
 
         void SaveName()
@@ -920,6 +932,18 @@ namespace Echoa
             clearShazams.Enabled = list.Count > 0;
         }
 
+        // the Settings page (2.0): cards of glass in one centred column, like Refill's, each a small group of related switches
+        sealed class SettingsCard
+        {
+            public CardPanel Panel;
+            public SLabel Title;
+            public readonly List<Control> Rows = new List<Control>();
+            public readonly Dictionary<Control, SLabel> Captions = new Dictionary<Control, SLabel>();
+        }
+        readonly List<SettingsCard> settingsCards = new List<SettingsCard>();
+        internal IReadOnlyList<Control> SettingsCardsForTest => settingsCards.Select(c => (Control)c.Panel).ToList();
+        Segmented zoomPick;
+
         void BuildSettings()
         {
             var p = NewPage("Settings", "Everything here takes effect right away.");
@@ -930,56 +954,122 @@ namespace Echoa
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
             };
             p.Controls.Add(settingsScroll);
-
             var body = settingsScroll.Body;
-            int y = S(4), w = body.Width;
-            var themeLabel = Lbl(body, "Theme", 0, y, S(120), S(36), Theme.Text, fBody);
-            themeLabel.TextAlign = ContentAlignment.MiddleLeft;
-            themeLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-            themePick = new Segmented(s, "Dark", "OLED", "Light") { Location = new Point(S(120), y), Anchor = AnchorStyles.Top | AnchorStyles.Left };
-            themePick.Index = (int)Theme.Mode;
-            themePick.Picked += i => app.SetTheme((ThemeMode)i);
-            body.Controls.Add(themePick);
-            themePick.BringToFront();
-            y += S(48);
-            var accentLabel = Lbl(body, "Accent colour", 0, y, S(120), S(36), Theme.Text, fBody);
-            accentLabel.TextAlign = ContentAlignment.MiddleLeft;
-            accentLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-            var sw = new SwatchRow(s) { Location = new Point(S(120), y), Width = w - S(120), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-            Theme.TryHex(app.S.Accent, out var cur);
-            sw.Value = app.S.Accent.Length == 0 ? Theme.DefaultAccent : cur;
-            sw.Picked += c => { app.SetAccent(c); RefreshAll(this); };
-            body.Controls.Add(sw);
-            y += S(46);
-
             var st = app.S;
-            void Add(string text, string hint, Func<bool> get, Action<bool> set)
+
+            SettingsCard Card(string title)
             {
-                var t = Tg(body, text, 0, y, w, hint);
+                var c = new SettingsCard { Panel = new CardPanel(s) };
+                c.Title = new SLabel { Text = title, Font = fH2, ForeColor = Theme.Text, BackColor = Theme.Card, AutoSize = false, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
+                c.Panel.Controls.Add(c.Title);
+                body.Controls.Add(c.Panel);
+                settingsCards.Add(c);
+                return c;
+            }
+            void Toggle(SettingsCard c, string text, string hint, Func<bool> get, Action<bool> set)
+            {
+                var t = new Toggle(text, s) { Hint = hint, BackColor = Theme.Card };
                 t.On = get();
                 t.Changed += () => { set(t.On); app.SettingsChanged(); BindDevice(); };
                 settingToggles.Add(Tuple.Create(t, get));
-                y += hint != null ? S(50) : S(34);
+                c.Panel.Controls.Add(t);
+                c.Rows.Add(t);
             }
-            Add("Smooth UI", "Smooth animations and scrolling. Turn off for lower CPU use.", () => st.SmoothUi, v => { st.SmoothUi = v; Motion.SetSmoothUi(v); });
-            Add("Remember each device's volume", "When a device reconnects, it gets its last volume back.", () => st.VolumeMemory, v => st.VolumeMemory = v);
-            Add("Remember app volumes", "Apps start at the volume you last set for them in Echoa.", () => st.AppMemory, v => st.AppMemory = v);
-            Add("Auto-switch rules", "Set per device on the Devices page: switch on connect, fall back on disconnect.", () => st.RulesOn, v => st.RulesOn = v);
-            Add("Stop marked devices taking over", "Per device on the Devices page.", () => st.BlockSteal, v => st.BlockSteal = v);
-            Add("Volume limits", "Per device on the Devices page. Echoa keeps a device at or below its limit.", () => st.CapsOn, v => st.CapsOn = v);
-            Add("Gentle ramp-up when switching to headphones", "Starts low and eases up to the volume over about a second.", () => st.RampOn, v => st.RampOn = v);
-            Add("Simple flyout: only the main output", "Hides the other devices so there's nothing to switch: just the main output and its apps. The arrow on the main output in the flyout flips this too.", () => st.SimpleFlyout, v => st.SimpleFlyout = v);
-            Add("Show \"Now playing\" in the flyout", null, () => st.NowPlaying, v => st.NowPlaying = v);
-            Add("Shazam button in the flyout", "Finds the song your PC is playing: games, videos and streams too. It listens only when you click it, and asks Shazam over the internet.", () => st.ShazamButton, v => st.ShazamButton = v);
-            Add("Mic controls in the flyout", "Replaces the logo at the bottom of the flyout: mute button, mic picker (click the name) and a mic test.", () => st.MicFooter, v => st.MicFooter = v);
-            Add("Scroll on the tray icon changes volume", null, () => st.ScrollTray, v => st.ScrollTray = v);
-            Add("Start Echoa with Windows", null, () => Settings.StartWithWindows, v => Settings.StartWithWindows = v);
-            var folder = new FlatBtn("Open data folder", s) { Location = new Point(0, y + S(10)), Width = S(150) };
-            folder.Click += (o, e) => { try { Process.Start("explorer.exe", "\"" + Settings.Dir + "\""); } catch { } };
-            body.Controls.Add(folder);
+            void Captioned(SettingsCard c, string caption, Control ctl)
+            {
+                var l = new SLabel { Text = caption, Font = fBody, ForeColor = Theme.Text, BackColor = Theme.Card, AutoSize = false, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
+                ctl.BackColor = Theme.Card;
+                c.Panel.Controls.Add(l);
+                c.Panel.Controls.Add(ctl);
+                c.Captions[ctl] = l;
+                c.Rows.Add(ctl);
+            }
 
-            settingsScroll.SetContentHeight(y + S(52));
+            var look = Card("Look");
+            themePick = new Segmented(s, "Dark", "OLED", "Light");
+            themePick.Index = (int)Theme.Mode;
+            themePick.Picked += i => app.SetTheme((ThemeMode)i);
+            Captioned(look, "Theme", themePick);
+            var sw = new SwatchRow(s);
+            Theme.TryHex(app.S.Accent, out var cur);
+            sw.Value = app.S.Accent.Length == 0 ? Theme.DefaultAccent : cur;
+            sw.Picked += c => { app.SetAccent(c); RefreshAll(this); };
+            Captioned(look, "Accent colour", sw);
+            zoomPick = new Segmented(s, "Small", "Normal", "Large", "Larger");
+            zoomPick.Index = Math.Max(0, Array.IndexOf(Theme.ZoomSteps, st.Zoom));
+            zoomPick.Picked += i => BeginInvoke((Action)(() => app.SetZoom(Theme.ZoomSteps[i])));
+            Captioned(look, "Size", zoomPick);
+            Toggle(look, "Smooth UI", "Smooth animations and scrolling. Turn off for lower CPU use.", () => st.SmoothUi, v => { st.SmoothUi = v; Motion.SetSmoothUi(v); });
+
+            var vol = Card("Volume");
+            Toggle(vol, "Remember each device's volume", "When a device reconnects, it gets its last volume back.", () => st.VolumeMemory, v => st.VolumeMemory = v);
+            Toggle(vol, "Remember app volumes", "Apps start at the volume you last set for them in Echoa.", () => st.AppMemory, v => st.AppMemory = v);
+            Toggle(vol, "Volume limits", "Per device on the Devices page. Echoa keeps a device at or below its limit.", () => st.CapsOn, v => st.CapsOn = v);
+            Toggle(vol, "Gentle ramp-up when switching to headphones", "Starts low and eases up to the volume over about a second.", () => st.RampOn, v => st.RampOn = v);
+
+            var dev = Card("Devices");
+            Toggle(dev, "Auto-switch rules", "Set per device on the Devices page: switch on connect, fall back on disconnect.", () => st.RulesOn, v => st.RulesOn = v);
+            Toggle(dev, "Stop marked devices taking over", "Per device on the Devices page.", () => st.BlockSteal, v => st.BlockSteal = v);
+
+            var fly = Card("Flyout");
+            Toggle(fly, "Simple flyout: only the main output", "Hides the other devices so there's nothing to switch: just the main output and its apps. The arrow on the main output in the flyout flips this too.", () => st.SimpleFlyout, v => st.SimpleFlyout = v);
+            Toggle(fly, "Show \"Now playing\" in the flyout", null, () => st.NowPlaying, v => st.NowPlaying = v);
+            Toggle(fly, "Shazam button in the flyout", "Finds the song your PC is playing: games, videos and streams too. It listens only when you click it, and asks Shazam over the internet.", () => st.ShazamButton, v => st.ShazamButton = v);
+            Toggle(fly, "Mic controls in the flyout", "Replaces the logo at the bottom of the flyout: mute button, mic picker (click the name) and a mic test.", () => st.MicFooter, v => st.MicFooter = v);
+            Toggle(fly, "Scroll on the tray icon changes volume", null, () => st.ScrollTray, v => st.ScrollTray = v);
+
+            var gen = Card("General");
+            Toggle(gen, "Start Echoa with Windows", null, () => Settings.StartWithWindows, v => Settings.StartWithWindows = v);
+            var folder = new FlatBtn("Open data folder", s) { BackColor = Theme.Card };
+            folder.Click += (o, e) => { try { Process.Start("explorer.exe", "\"" + Settings.Dir + "\""); } catch { } };
+            gen.Panel.Controls.Add(folder);
+            gen.Rows.Add(folder);
+
+            body.Resize += (o, e) => LayoutSettings();
+            LayoutSettings();
             settingsScroll.HookWheelTree(p);
+        }
+
+        // places the cards in one column, at most S(660) wide and centred, and fits each card to its rows
+        void LayoutSettings()
+        {
+            if (settingsScroll == null || settingsCards.Count == 0) return;
+            var body = settingsScroll.Body;
+            int colW = Math.Max(S(320), Math.Min(S(660), body.Width - S(16)));
+            int x0 = Math.Max(0, (body.Width - colW) / 2), y = S(2);
+            int pad = S(18), capW = S(130), gap = S(12);
+            foreach (var c in settingsCards)
+            {
+                int inner = colW - pad * 2, cy = S(14);
+                c.Title.SetBounds(pad, cy, inner, S(26));
+                cy += S(26) + S(8);
+                foreach (var r in c.Rows)
+                {
+                    if (r is Toggle t)
+                    {
+                        int h = t.HeightFor(inner);
+                        t.SetBounds(pad, cy, inner, h);
+                        cy += h + S(10);
+                    }
+                    else if (c.Captions.TryGetValue(r, out var cap))
+                    {
+                        int h = r.Height;
+                        cap.SetBounds(pad, cy, capW, h);
+                        int w = r is SwatchRow ? inner - capW : Math.Min(inner - capW, S(400));   // pickers share one width
+                        r.SetBounds(pad + capW, cy, Math.Min(w, inner - capW), h);
+                        cy += h + S(10);
+                    }
+                    else
+                    {
+                        r.SetBounds(pad, cy + S(2), Math.Max(r.Width, S(150)), r.Height);
+                        cy += r.Height + S(12);
+                    }
+                }
+                cy += S(6);
+                c.Panel.SetBounds(x0, y, colW, cy);
+                y += cy + gap;
+            }
+            settingsScroll.SetContentHeight(y + S(16));
         }
 
         protected override void OnResize(EventArgs e)
@@ -1198,6 +1288,7 @@ namespace Echoa
         internal void StepSidebarForTest() => StepSidebarAnim();
         internal bool SidebarAnimating => navTimer.Enabled;
         internal int NavWidthForTest => NavW;
+        internal int NavShadeWidth => NavW;
         internal Rectangle PageBoundsForTest(int i) => pagePanels[i].Bounds;
 
         void UpdateSidebarTooltip()
@@ -1220,17 +1311,13 @@ namespace Echoa
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            g.Clear(Theme.Bg);
-            g.FillRectangle(Surface.Brush(Theme.Nav), 0, 0, NavW, ClientSize.Height);
-
-            // Subtle vertical divider on Light as well as OLED, while keeping top 1px hairline exact
+            // the page's gradient, then the side menu as a darker pane of glass over it, with a hairline between them
+            Theme.DrawCanvas(g, ClientSize, e.ClipRectangle, Point.Empty);
+            g.FillRectangle(Surface.Brush(Theme.Glass(Theme.Nav)), 0, 0, NavW, ClientSize.Height);
             if (!Theme.Hairline.IsEmpty)
             {
                 g.SmoothingMode = SmoothingMode.None;
-                var hb = Surface.Brush(Theme.Hairline);
-                g.FillRectangle(hb, 0, 0, ClientSize.Width, Math.Max(1, S(1)));
-                if (Theme.Mode == ThemeMode.Oled || Theme.IsLight)
-                    g.FillRectangle(hb, NavW - 1, 0, 1, ClientSize.Height);
+                g.FillRectangle(Surface.Brush(Theme.Glass(Theme.Hairline)), NavW - 1, 0, 1, ClientSize.Height);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
             }
 
@@ -1276,6 +1363,7 @@ namespace Echoa
             var pillR = new RectangleF(activeTarget.X, pillY + activePress * 0.6f * s, activeTarget.Width, activeTarget.Height);
             Surface.DrawCard(g, pillR, Theme.Card, S(7), s, 1.0f, shadow: Theme.IsLight);
             var accentBar = new RectangleF(pillR.X + S(2), pillR.Y + S(8), S(3), pillR.Height - S(16));
+            Theme.Halo(g, accentBar, S(1.5f), Theme.Accent, S(4), 80);   // a soft accent light round the bar
             Surface.DrawAccentFill(g, accentBar, Theme.Accent, S(1.5f), s);
 
             // Icons + labels on top of gliding pill
@@ -1290,7 +1378,7 @@ namespace Echoa
                 var ir = new Rectangle(iconX, r.Y + (int)Math.Round(pr), S(22), r.Height);
                 Color iconCol = sel ? Theme.AccentText : i == hoverNav ? Theme.Text : Theme.Sub;
                 if (navGlyphs[i] == null) Icons.Listen(g, new RectangleF(ir.X + S(2), ir.Y + (ir.Height - S(18)) / 2f, S(18), S(18)), iconCol);
-                else TextRenderer.DrawText(g, navGlyphs[i], fNavIcon, ir, iconCol, Ux.C);
+                else Drawn.Glyph(g, navGlyphs[i], fNavIcon, ir, iconCol, Ux.C);
 
                 if (ef > 0.08f)
                 {
@@ -1377,7 +1465,7 @@ namespace Echoa
         {
             FinishPageTransition();
             if (themePick != null) themePick.Index = (int)Theme.Mode;
-            if (from != Theme.P) Recolour(this, from, accentBefore);
+            if (from != Theme.P || accentBefore.ToArgb() != Theme.AccentText.ToArgb()) Recolour(this, from, accentBefore);
             if (IsHandleCreated) Theme.ApplyTitleBar(Handle);
             Ux.Retheme();
             RefreshAll(this);

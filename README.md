@@ -10,7 +10,9 @@
 - Remembers volumes per device and per app, plus auto-switch rules.
 - Now playing strip with cover art and media controls.
 - A song button that finds what your PC is playing (games, videos, streams), with a history page.
-- Dark, OLED and Light themes, and scroll on the tray icon to change volume.
+- Dark, OLED and Light themes with a soft gradient look, an accent colour and four text sizes (Settings > Look > Size).
+- Follows Minibar's "Apply theme to all apps" while it is running.
+- Scroll on the tray icon to change volume.
 
 Formerly called **Sip**. Old Sip settings are copied over on first start.
 

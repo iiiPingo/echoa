@@ -14,7 +14,7 @@ namespace Echoa
         static void RunThemes()
         {
             T("theme: settings read and write theme=", ThemeSetting);
-            T("theme: Dark is the original look, value for value", ThemeDarkUnchanged);
+            T("theme: Dark is the deep gradient look", ThemeDarkUnchanged);
             T("theme: OLED and Light set every colour", ThemeComplete);
             T("theme: roles carry over when switching", ThemeRemap);
             T("theme: accent text darkens only on Light", ThemeAccentText);
@@ -34,18 +34,16 @@ namespace Echoa
             Check(Theme.ParseMode(null) == ThemeMode.Dark, "null = dark");
         }
 
+        // 2.0: Dark is Refill's deep gradient look; every surface is glass laid over the page, so mixes of them still work
         static void ThemeDarkUnchanged()
         {
             var d = Palette.Dark;
-            void Is(Color c, int r, int g, int b, string n) => Check(c.A == 255 && c.R == r && c.G == g && c.B == b, n + " is " + c);
-            Is(d.Bg, 32, 32, 32, "Bg"); Is(d.Nav, 27, 27, 27, "Nav"); Is(d.Card, 45, 45, 45, "Card"); Is(d.CardSoft, 39, 39, 39, "CardSoft");
-            Is(d.CardHi, 52, 52, 52, "CardHi"); Is(d.CardHover, 58, 58, 58, "CardHover"); Is(d.RowIdle, 36, 36, 36, "RowIdle"); Is(d.NavHover, 36, 36, 36, "NavHover");
-            Is(d.Field, 52, 52, 52, "Field"); Is(d.Chip, 52, 52, 52, "Chip"); Is(d.Border, 62, 62, 62, "Border");
-            Is(d.Text, 242, 242, 242, "Text"); Is(d.Sub, 170, 170, 170, "Sub"); Is(d.Dim, 120, 120, 120, "Dim"); Is(d.Track, 88, 88, 88, "Track");
-            Is(d.ThumbOuter, 69, 69, 69, "ThumbOuter"); Is(d.ThumbEdge, 86, 86, 86, "ThumbEdge"); Is(d.Red, 240, 96, 96, "Red");
-            Is(d.MenuBack, 40, 40, 40, "MenuBack"); Is(d.MenuHi, 60, 60, 60, "MenuHi"); Is(d.MenuSep, 64, 64, 64, "MenuSep");
-            Check(d.Shadow.ToArgb() == Color.FromArgb(70, 0, 0, 0).ToArgb(), "Shadow");
-            Check(d.Hairline.IsEmpty, "no hairline on Dark");
+            Check(Theme.Hex(d.CanvasTop) == "#1E1C27" && Theme.Hex(d.CanvasBottom) == "#0E0D13", "Dark canvas " + Theme.Hex(d.CanvasTop) + " to " + Theme.Hex(d.CanvasBottom));
+            Check(d.CanvasTop.GetBrightness() > d.CanvasBottom.GetBrightness(), "lighter at the top");
+            Check(d.Card.GetBrightness() > d.Bg.GetBrightness() && d.CardHi.GetBrightness() > d.Card.GetBrightness() && d.CardHover.GetBrightness() > d.CardHi.GetBrightness(), "cards get lighter as they rise");
+            Check(d.Nav.GetBrightness() < d.Bg.GetBrightness(), "the side menu is darker than the page");
+            Check(d.Text.ToArgb() == Color.FromArgb(0xF5, 0xF4, 0xF8).ToArgb(), "Text");
+            Check(d.Shadow.A > 0, "Shadow");
         }
 
         static IEnumerable<FieldInfo> PaletteColours() => typeof(Palette).GetFields(BindingFlags.Instance | BindingFlags.Public).Where(f => f.FieldType == typeof(Color));
@@ -56,7 +54,7 @@ namespace Echoa
                 foreach (var f in PaletteColours())
                     Check(!((Color)f.GetValue(p)).IsEmpty, p.Mode + " has no " + f.Name);
             Check(Palette.Oled.Bg.ToArgb() == Color.Black.ToArgb(), "OLED is pure black");
-            Check(Palette.Light.Text.GetBrightness() < 0.2f && Palette.Light.Bg.GetBrightness() > 0.75f, "Light is warm dark ink on warm sand");
+            Check(Palette.Light.Text.GetBrightness() < 0.2f && Palette.Light.Bg.GetBrightness() > 0.75f, "Light is dark ink on a light page");
         }
 
         static void ThemeRemap()
@@ -163,6 +161,40 @@ namespace Echoa
         }
 
         // ---------------------------------------------------------------- pictures for a look (not a test)
+        // a window's client area with every visible child drawn in place (Mono's DrawToBitmap leaves child controls out)
+        internal static Bitmap SnapWindow(Form w)
+        {
+            var b = new Bitmap(w.ClientSize.Width, w.ClientSize.Height);
+            using (var g = Graphics.FromImage(b))
+            {
+                g.Clear(Theme.Bg);
+                using (var pe = new PaintEventArgs(g, new Rectangle(Point.Empty, w.ClientSize)))
+                    typeof(Control).GetMethod("OnPaint", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { pe });
+                for (int i = w.Controls.Count - 1; i >= 0; i--) SnapChild(g, w.Controls[i], w.Controls[i].Location);
+            }
+            return b;
+        }
+        static void SnapChild(Graphics g, Control c, Point at)
+        {
+            if (!c.Visible || c.Width <= 0 || c.Height <= 0) return;
+            var st = g.Save();
+            g.TranslateTransform(at.X, at.Y);
+            g.SetClip(new Rectangle(0, 0, c.Width, c.Height), System.Drawing.Drawing2D.CombineMode.Intersect);
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            using (var pe = new PaintEventArgs(g, new Rectangle(0, 0, c.Width, c.Height)))
+            {
+                try { typeof(Control).GetMethod("OnPaintBackground", flags).Invoke(c, new object[] { pe }); } catch { }
+                try { c.GetType().GetMethod("OnPaint", flags, null, new[] { typeof(PaintEventArgs) }, null).Invoke(c, new object[] { pe }); } catch { }
+            }
+            g.Restore(st);
+            // children in z-order: the last added is at the back
+            for (int i = c.Controls.Count - 1; i >= 0; i--)
+            {
+                var k = c.Controls[i];
+                SnapChild(g, k, new Point(at.X + k.Left, at.Y + k.Top));
+            }
+        }
+
         static void RenderThemes(string dir)
         {
             Directory.CreateDirectory(dir);
@@ -189,11 +221,8 @@ namespace Echoa
                 for (int i = 0; i < pages.Length; i++)
                 {
                     w.ShowPageForTest(i); Pump(60);
-                    using (var b = new Bitmap(w.Width, w.Height))
-                    {
-                        w.DrawToBitmap(b, new Rectangle(0, 0, w.Width, w.Height));
+                    using (var b = SnapWindow(w))
                         b.Save(Path.Combine(dir, Theme.ModeName(m) + "-" + i + "-" + pages[i] + ".png"));
-                    }
                 }
             }
             // the song strip: nothing playing, listening (mid-animation), found, and open Song Found card
@@ -240,14 +269,29 @@ namespace Echoa
             {
                 h.SetTheme(m);
                 w.ShowPageForTest(0); Pump(60);
-                using (var b = new Bitmap(w.Width, w.Height))
-                {
-                    w.DrawToBitmap(b, new Rectangle(0, 0, w.Width, w.Height));
+                using (var b = SnapWindow(w))
                     b.Save(Path.Combine(dir, Theme.ModeName(m) + "-collapsed.png"));
-                }
             }
             w.SetSidebarForTest(false);
             w.Dispose(); p.Dispose();
+            // Size (UI zoom): Small and Larger, Settings and the flyout, in Dark
+            h.SetTheme(ThemeMode.Dark);
+            foreach (var z in new[] { 90, 130 })
+            {
+                Theme.Zoom = z / 100f; h.S.Zoom = z;
+                var zw = Window(h, "Settings", null);
+                var zp = Flyout(h);
+                zw.ShowPageForTest(4); Pump(80);
+                using (var b = SnapWindow(zw)) b.Save(Path.Combine(dir, "dark-size" + z + "-Settings.png"));
+                zp.ModelChanged(); zp.Relayout(); Pump(120);
+                using (var b = new Bitmap(zp.ClientSize.Width, zp.ClientSize.Height))
+                {
+                    using (var g = Graphics.FromImage(b)) { g.Clear(Theme.Bg); zp.PaintAll(g); }
+                    b.Save(Path.Combine(dir, "dark-size" + z + "-flyout.png"));
+                }
+                zw.Dispose(); zp.Dispose();
+            }
+            Theme.Zoom = 1f; h.S.Zoom = 100;
             Console.WriteLine("rendered to " + dir);
         }
     }

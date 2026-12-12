@@ -27,7 +27,7 @@ namespace Echoa
         {
             fName = Theme.UiSemi(10f);
             fSmall = Theme.Ui(8.75f);
-            fIcon = new Font(Theme.IconFont, 12f);
+            fIcon = Theme.IconOf(12f);
             sc = new SmoothScroller(this, () => MaxScroll);
         }
 
@@ -82,7 +82,7 @@ namespace Echoa
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
+            Theme.Back(g, this);
             if (items.Count == 0)
             {
                 var er = new RectangleF(0, 0, Width - S(8), S(48));
@@ -113,7 +113,7 @@ namespace Echoa
                 else
                 {
                     Theme.Fill(g, cr, Theme.AccentSoft, S(6));
-                    TextRenderer.DrawText(g, Theme.GMusic, fIcon, cr, Theme.AccentText, Ux.C);
+                    Drawn.Glyph(g, Theme.GMusic, fIcon, cr, Theme.AccentText, Ux.C);
                 }
                 int tx = cr.Right + S(12), right = Part(i, "yt").X - S(10);
                 TextRenderer.DrawText(g, f.Title, fName, new Rectangle(tx, r.Y + S(9), Math.Max(0, right - tx), S(22)), Theme.Text, Ux.L);
