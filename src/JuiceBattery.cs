@@ -94,6 +94,9 @@ namespace Echoa
             return t.Trim(' ', '(', ')', '[', ']', '-');
         }
 
+        // "Sony XM5" and "SonyXM5" are the same name: spaces and dashes don't count
+        static string Squash(string n) => new string(n.Where(c => c != ' ' && c != '-' && c != '_' && c != '.').ToArray());
+
         // the names Windows gives an audio device that can say which device it is: "Headphones (WH-1000XM4)" gives "wh-1000xm4";
         // the part that only says what kind of device it is ("Headphones") is left out
         public static List<string> NameKeys(DevSnap d)
@@ -118,11 +121,12 @@ namespace Echoa
             foreach (var j in devs)
             {
                 if (!Audio.Contains(j.Type) || j.Percent < 0) continue;
-                string jk = Norm(j.Name);
+                string jk = Squash(Norm(j.Name));
                 if (jk.Length < 3) continue;
                 bool hit = false;
-                foreach (var k in keys)
+                foreach (var k0 in keys)
                 {
+                    string k = Squash(k0);
                     if (k == jk) { hit = true; break; }
                     if (Math.Min(k.Length, jk.Length) >= 4 && (k.Contains(jk) || jk.Contains(k))) { hit = true; break; }
                 }

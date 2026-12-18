@@ -255,6 +255,7 @@ namespace Echoa
             Check(JuiceBattery.Match(longer, Audio("WH-1000XM4", "Headphones")) != null, "the Juice name holds the Windows name");
             var shorter = new List<JuiceDevice> { J("earbuds", 44, "Buds") };
             Check(JuiceBattery.Match(shorter, Audio("Galaxy Buds Pro", "Headphones")) != null, "the Windows name holds the Juice name");
+            Check(JuiceBattery.Match(new List<JuiceDevice> { J("headphones", 60, "SonyXM5") }, Audio("WH-1000XM5", "Sony XM5")) != null, "spaces don't count: Sony XM5 = SonyXM5");
             Check(JuiceBattery.Match(new List<JuiceDevice> { J("headset", 30, "ARCTIS NOVA 5") }, Audio("Arctis Nova 5", "Headset")) != null, "headset type");
             Check(JuiceBattery.Match(new List<JuiceDevice> { J("headphones", 50, "سماعاتي") }, Audio("سماعاتي", "Headphones")) != null, "Arabic name");
         }
