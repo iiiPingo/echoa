@@ -47,6 +47,23 @@ namespace Echoa
         RectangleF dragTrack;
         int dragX;
         int RowH => S(64);
+        public ToolTip Tip;        // shows the full name of a name that ends in "..."
+        string tipText;
+        void SetTip(string t) { if (t == tipText) return; tipText = t; Tip?.SetToolTip(this, t); }
+
+        string NameTipAt(Point p)
+        {
+            var rows = Rows;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var r = Row(i);
+                if (!r.Contains(p)) continue;
+                int room = r.Width - S(160);
+                if (!Ux.Cut(rows[i].Name, fName, room)) return null;
+                return new Rectangle(r.X + S(56), r.Y + S(7), room, S(24)).Contains(p) ? rows[i].Name : null;
+            }
+            return null;
+        }
 
         public MixList(IMainHost a, float scale) : base(scale)
         {
@@ -155,12 +172,14 @@ namespace Echoa
             string h = Hit(e.Location, out var d);
             if (h != hover) { hover = h; Invalidate(); }
             Cursor = h != null && !(h.EndsWith("#row") && d.Id == app.Snap.DefaultInputId) ? Cursors.Hand : Cursors.Default;
+            SetTip(NameTipAt(e.Location));
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
             sc.NotifyPointer(false);
+            SetTip(null);
             if (dragId == null && (hover != null || mouseDownHeld)) { hover = null; mouseDownHeld = false; Invalidate(); }
         }
 
@@ -247,6 +266,18 @@ namespace Echoa
         int scroll => sc.Value;
         readonly Font fName, fNameSemi, fSmall, fIcon;
         int RowH => S(52);
+        public ToolTip Tip;        // shows the full name of a name that ends in "..."
+        string tipText;
+        void SetTip(string t) { if (t == tipText) return; tipText = t; Tip?.SetToolTip(this, t); }
+
+        string NameTipAt(Point p)
+        {
+            int i = Hit(p);
+            if (i < 0) return null;
+            var r = RowRect(i);
+            var name = new Rectangle(r.X + S(44), r.Y + S(6), Math.Max(0, r.Width - S(50)), r.Height / 2 - S(2));
+            return name.Contains(p) && Ux.Cut(items[i].Title, items[i].Id == Selected ? fNameSemi : fName, name.Width) ? items[i].Title : null;
+        }
 
         public PickList(float scale) : base(scale)
         {
@@ -314,8 +345,8 @@ namespace Echoa
 
         int Hit(Point p) { for (int i = 0; i < items.Count; i++) if (RowRect(i).Contains(p)) return i; return -1; }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); sc.NotifyPointer(true); }
-        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); sc.NotifyPointer(true); int h = Hit(e.Location); if (h != hover) { hover = h; Invalidate(); } }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); sc.NotifyPointer(false); hover = -1; Invalidate(); }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); sc.NotifyPointer(true); int h = Hit(e.Location); if (h != hover) { hover = h; Invalidate(); } SetTip(NameTipAt(e.Location)); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); sc.NotifyPointer(false); SetTip(null); hover = -1; Invalidate(); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); int h = Hit(e.Location); if (h >= 0) Select(items[h].Id); }
         protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); sc.Wheel(e.Delta, RowH); }
         protected override void OnResize(EventArgs e) { base.OnResize(e); sc?.Fit(); }
@@ -717,7 +748,7 @@ namespace Echoa
         void BuildInputs()
         {
             var p = NewPage("Inputs", "Click a microphone to make it the default for every app.");
-            mix = new MixList(app, s) { Location = new Point(0, S(68)), Size = new Size(p.Width, p.Height - S(68)), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+            mix = new MixList(app, s) { Tip = tip, Location = new Point(0, S(68)), Size = new Size(p.Width, p.Height - S(68)), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
             p.Controls.Add(mix);
         }
 
@@ -725,7 +756,7 @@ namespace Echoa
         {
             var p = NewPage("Devices", null);
             int lw = S(214), top = S(52);
-            pick = new PickList(s) { Location = new Point(0, top), Size = new Size(lw, p.Height - top), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left };
+            pick = new PickList(s) { Tip = tip, Location = new Point(0, top), Size = new Size(lw, p.Height - top), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left };
             pick.SelectedChanged += BindDevice;
             p.Controls.Add(pick);
 
@@ -736,6 +767,8 @@ namespace Echoa
             int x = S(18), w = card.Width - S(36), y = S(14);
             dTitle = Lbl(card, "", x, y, w, S(28), Theme.Text, Theme.UiTitle(13f));
             dWin = Lbl(card, "", x, y + S(26), w, S(20), Theme.Dim, fSmall);
+            dTitle.AutoEllipsis = true; dWin.AutoEllipsis = true;
+            card.Resize += (o, e) => LabelTips();
             y += S(52);
             Lbl(card, "Name in Echoa", x, y, w, S(20), Theme.Sub, fSmall);
             dName = new DarkBox(s) { Location = new Point(x, y + S(21)), Size = new Size(w, S(34)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
@@ -799,6 +832,13 @@ namespace Echoa
             dDefault.SetBounds(x + tw + gap, dDefault.Top, dw, dDefault.Height);
         }
 
+        // the title and the "Windows calls it" line end in "..." when long: the tooltip then shows all of it
+        void LabelTips()
+        {
+            foreach (var l in new[] { dTitle, dWin })
+                if (l != null) tip.SetToolTip(l, Ux.Cut(l.Text, l.Font, l.Width) ? l.Text : null);
+        }
+
         void SaveName()
         {
             if (binding || boundDev == null) return;
@@ -821,7 +861,7 @@ namespace Echoa
         {
             var d = app.Snap.Devices.FirstOrDefault(x => x.Id == id);
             if (d != null) return d.Name;
-            return app.S.Devices.TryGetValue(id, out var p) && p.Label.Length > 0 ? (p.Rename.Length > 0 ? p.Rename : p.Label) : "Unknown device";
+            return app.S.Devices.TryGetValue(id, out var p) && p.Label.Length > 0 ? Names.Shown(p.Rename, p.Label) : "Unknown device";
         }
 
         List<PickList.Item> DeviceItems()
@@ -835,7 +875,7 @@ namespace Echoa
             }
             foreach (var kv in app.S.Devices.Where(kv => !kv.Value.IsEmpty && kv.Value.Label.Length > 0 && !app.Snap.Devices.Any(d => d.Id == kv.Key))
                                             .OrderBy(kv => kv.Value.Label, StringComparer.CurrentCultureIgnoreCase))
-                list.Add(new PickList.Item { Id = kv.Key, Title = kv.Value.Rename.Length > 0 ? kv.Value.Rename : kv.Value.Label, Sub = "Not connected" + (kv.Value.Hidden ? " · hidden" : ""), Glyph = Theme.GSpeakers, Connected = false });
+                list.Add(new PickList.Item { Id = kv.Key, Title = Names.Shown(kv.Value.Rename, kv.Value.Label), Sub = "Not connected" + (kv.Value.Hidden ? " · hidden" : ""), Glyph = Theme.GSpeakers, Connected = false });
             return list;
         }
 
@@ -855,8 +895,9 @@ namespace Echoa
                 var d = app.Snap.Devices.FirstOrDefault(x => x.Id == id);
                 var pr = app.S.Devices.TryGetValue(id, out var x0) ? x0 : new DevPrefs();
                 dTitle.Text = LabelFor(id);
-                string win = d != null ? (string.IsNullOrEmpty(d.Sub) ? d.WinName : d.WinName + " (" + d.Sub + ")") : pr.Label;
+                string win = d != null ? (string.IsNullOrEmpty(d.WinSub ?? d.Sub) ? d.WinName : d.WinName + " (" + (d.WinSub ?? d.Sub) + ")") : pr.Label;
                 dWin.Text = (d == null ? "Not connected · " : "") + "Windows calls it " + win;
+                LabelTips();
                 if (switched || !dName.Box.Focused) dName.Box.Text = pr.Rename;
                 Ux.Cue(dName.Box, d?.WinName ?? pr.Label);
                 dShow.On = !pr.Hidden;
@@ -1042,6 +1083,7 @@ namespace Echoa
             Toggle(fly, "Simple flyout: only the main output", "Hides the other devices so there's nothing to switch: just the main output and its apps. The arrow on the main output in the flyout flips this too.", () => st.SimpleFlyout, v => st.SimpleFlyout = v);
             Toggle(fly, "Show \"Now playing\" in the flyout", null, () => st.NowPlaying, v => st.NowPlaying = v);
             Toggle(fly, "Shazam button in the flyout", "Finds the song your PC is playing: games, videos and streams too. It listens only when you click it, and asks Shazam over the internet.", () => st.ShazamButton, v => st.ShazamButton = v);
+            Toggle(fly, "Show headphone battery from Juice", "A small percentage next to your headphones in the flyout. Only reads the file Juice writes; needs Juice running.", () => st.JuiceBattery, v => st.JuiceBattery = v);
             Toggle(fly, "Mic controls in the flyout", "Replaces the logo at the bottom of the flyout: mute button, mic picker (click the name) and a mic test.", () => st.MicFooter, v => st.MicFooter = v);
             Toggle(fly, "Scroll on the tray icon changes volume", null, () => st.ScrollTray, v => st.ScrollTray = v);
 

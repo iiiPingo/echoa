@@ -43,6 +43,7 @@ namespace Echoa
         public bool MicFooter = true;    // mic mute + level test in the flyout footer
         public bool SidebarCollapsed;    // main window's sidebar folded to icons
         public bool ShazamButton = true; // "what song is this?" button in the flyout
+        public bool JuiceBattery = true; // headphone battery pill from Juice's status.txt (read only)
         public int Zoom = 100;           // text and layout size in percent: 90, 100, 115 or 130 (2.0)
         public bool SmoothUi = true;     // smooth animations and scrolling (0 = instant, lower CPU)
         public int WinX, WinY, WinW, WinH;   // main window bounds (W/H negative = maximized; 0 = default)
@@ -152,6 +153,7 @@ namespace Echoa
                             case "micfooter": s.MicFooter = v != "0"; break;
                             case "sidebarcollapsed": s.SidebarCollapsed = v == "1"; break;
                             case "shazambutton": s.ShazamButton = v != "0"; break;
+                            case "juicebattery": s.JuiceBattery = v != "0"; break;
                             case "smoothui": s.SmoothUi = v != "0"; break;
                             case "zoom": if (int.TryParse(v, out int zm)) s.Zoom = Echoa.Theme.SnapZoom(zm); break;
                             case "window":
@@ -211,6 +213,7 @@ namespace Echoa
                 "micfooter=" + B(MicFooter),
                 "sidebarcollapsed=" + B(SidebarCollapsed),
                 "shazambutton=" + B(ShazamButton),
+                "juicebattery=" + B(JuiceBattery),
                 "smoothui=" + B(SmoothUi),
                 "zoom=" + Zoom,
                 "window=" + WinX + "," + WinY + "," + WinW + "," + WinH,

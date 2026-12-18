@@ -43,6 +43,13 @@ namespace Echoa
         // Vertically centred text, centred by its capitals (2.0). GDI centres the font's whole line box, and Lexend's line box
         // on Windows (usWinAscent 1200, usWinDescent 390) puts the capitals about 0.055 em below the middle, so text sat low in
         // buttons, rows and pills. Every centred single line goes through here and is lifted by that amount.
+        const TextFormatFlags MeasureFlags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+        public static int TextW(string text, Font f) => string.IsNullOrEmpty(text) ? 0 : TextRenderer.MeasureText(text, f, Size.Empty, MeasureFlags).Width;
+        // true when the text is wider than the room it is drawn in (so it ends in "...") and the full text deserves a tooltip
+        public static bool Cut(string text, Font f, int width) => width > 0 && TextW(text, f) > width;
+        // for text Windows draws itself (tray tooltip): cut to a number of characters with an ellipsis
+        public static string Ellipsize(string text, int max) => text == null || text.Length <= max ? text : text.Substring(0, Math.Max(0, max - 1)).TrimEnd() + "\u2026";
+
         public static void Text(IDeviceContext dc, string text, Font f, Rectangle r, Color c, TextFormatFlags flags)
         {
             if ((flags & TextFormatFlags.VerticalCenter) != 0 && (flags & TextFormatFlags.WordBreak) == 0 && f != null)

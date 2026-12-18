@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
+using System.Text.RegularExpressions;
 
 namespace Echoa
 {
@@ -15,6 +16,8 @@ namespace Echoa
         public bool Muted;
         public bool Active;
         public bool System;
+        public List<int> Pids = new List<int>();   // processes behind this row (per-app output works per process)
+        public string OutputId;                    // device this app was moved to (null = follows the default)
     }
 
     class DevSnap
@@ -26,6 +29,9 @@ namespace Echoa
         public bool Bluetooth;
         public bool Input;      // a microphone
         public string WinName;  // the name Windows uses, before any rename
+        public string WinSub;   // Windows' other half of the name, untouched (Sub is the cleaned one)
+        public int Battery = -1;       // headphone battery from Juice, -1 = none to show (setting off, no match, stale)
+        public bool BatteryCharging;
         public float Vol;
         public bool VolKnown = true;   // false = Windows couldn't report it this time, so Vol is not real
         public bool Muted;
@@ -50,6 +56,55 @@ namespace Echoa
 
     static class Names
     {
+        static readonly Regex LeadNum = new Regex(@"^\s*\d{1,2}\s*-\s+", RegexOptions.Compiled);
+        static readonly Regex TailDup = new Regex(@"\s*\(\s*\d{1,2}\s*-\s+.*\)\s*$", RegexOptions.Compiled);
+
+        // What Echoa shows for a Windows device name: no "2- " in front, no "(2- Realtek(R) Audio)" tacked on the end.
+        // Display only: the endpoint id and Windows' own name (DevSnap.WinName) stay as they are. Never returns an empty name
+        // for a non-empty one, and a missing name is "Unknown device".
+        public static string Clean(string raw)
+        {
+            string t = (raw ?? "").Trim();
+            if (t.Length == 0) return "Unknown device";
+            string c = LeadNum.Replace(t, "");
+            c = TailDup.Replace(c, "").Trim();
+            return c.Length == 0 ? t : c;
+        }
+
+        // The name to show: your own (Rename) always wins, else the cleaned one.
+        public static string Shown(string rename, string winName) =>
+            !string.IsNullOrWhiteSpace(rename) ? rename.Trim() : Clean(winName);
+
+        // Sets Name and Sub on a list of devices: your Rename, else the cleaned Windows name. If cleaning would make two
+        // devices show the same name, those two keep Windows' own names so you can still tell them apart.
+        public static void Apply(IList<DevSnap> list, System.Func<string, string> renameOf)
+        {
+            foreach (var d in list)
+            {
+                if (d.WinName == null) d.WinName = d.Name;
+                if (d.WinSub == null) d.WinSub = d.Sub ?? "";
+                d.Name = Shown(renameOf(d.Id), d.WinName);
+                d.Sub = string.IsNullOrWhiteSpace(d.WinSub) ? "" : Clean(d.WinSub);
+            }
+            var seen = new Dictionary<string, List<DevSnap>>(System.StringComparer.CurrentCultureIgnoreCase);
+            foreach (var d in list)
+            {
+                if (!seen.TryGetValue(d.Name, out var l)) seen[d.Name] = l = new List<DevSnap>();
+                l.Add(d);
+            }
+            foreach (var l in seen.Values)
+            {
+                if (l.Count < 2) continue;
+                foreach (var d in l)
+                {
+                    bool renamed = !string.IsNullOrWhiteSpace(renameOf(d.Id));
+                    if (renamed) continue;
+                    d.Name = string.IsNullOrWhiteSpace(d.WinName) ? "Unknown device" : d.WinName.Trim();
+                    d.Sub = d.WinSub ?? "";
+                }
+            }
+        }
+
         static readonly string[] Chipset = { "realtek", "high definition audio", "nvidia", "amd ", "amd(", "intel", "conexant", "cirrus", "via hd", "idt ", "sound blaster", "usb audio device", "usb pnp", "microsoft" };
 
         // Windows calls a device "<description> (<interface>)": "Speakers (Realtek(R) Audio)", "Headphones (WH-1000XM5)".

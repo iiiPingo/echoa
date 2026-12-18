@@ -54,6 +54,7 @@ namespace Echoa
 #pragma warning restore CS0649
         public static string Path => System.IO.Path.Combine(DirOverride ?? Settings.Dir, "crash.log");
         static readonly object gate = new object();
+        public static void Note(string message) { if (!string.IsNullOrEmpty(message)) Crash(new Exception(message)); }
         public static void Crash(Exception ex)
         {
             if (ex == null) return;
@@ -149,6 +150,7 @@ namespace Echoa
             TrayPromote.Start();
 
             engine.Start();
+            StartBattery();
             if (S.FirstRun)
             {
                 S.Save();
@@ -164,7 +166,7 @@ namespace Echoa
         DevSnap Default => Snap.Devices.FirstOrDefault(d => d.Id == Snap.DefaultId);
         DevSnap FindDev(string id) => Snap.Devices.FirstOrDefault(d => d.Id == id) ?? Snap.Inputs.FirstOrDefault(d => d.Id == id);
 
-        static string Label(DevSnap d) => string.IsNullOrEmpty(d.Sub) ? d.WinName : d.WinName + " (" + d.Sub + ")";
+        static string Label(DevSnap d) { string sub = d.WinSub ?? d.Sub; return string.IsNullOrEmpty(sub) ? d.WinName : d.WinName + " (" + sub + ")"; }
 
         public float CapOf(string id) => S.CapsOn && S.Devices.TryGetValue(id, out var p) && p.Cap < 0.995f ? p.Cap : 1f;
 
@@ -191,22 +193,55 @@ namespace Echoa
             if (p.Fallback.Length > 0) engine.Fallback[id] = p.Fallback; else engine.Fallback.TryRemove(id, out _);
         }
 
-        // your names replace Windows' ones everywhere in Echoa
+        // your names replace Windows' ones everywhere in Echoa; without one, the Windows name is shown cleaned up (no "2- ")
         void ApplyNames(Snapshot s)
         {
-            foreach (var d in s.Devices.Concat(s.Inputs))
-            {
-                if (d.WinName == null) d.WinName = d.Name;
-                d.Name = S.Devices.TryGetValue(d.Id, out var p) && p.Rename.Length > 0 ? p.Rename : d.WinName;
-            }
+            Func<string, string> rename = id => S.Devices.TryGetValue(id, out var p) ? p.Rename : "";
+            Names.Apply(s.Devices, rename);
+            Names.Apply(s.Inputs, rename);
             s.Devices.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase));
             s.Inputs.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase));
         }
 
         // ------------------------------------------------------------ engine -> UI
+        // ---- headphone battery from Juice: only reads its status.txt, only while the setting is on
+        JuiceBattery battery;
+
+        void StartBattery()
+        {
+            if (S.JuiceBattery && battery == null)
+            {
+                battery = new JuiceBattery(ui, () => Safe(BatteryChanged));
+                battery.Start();
+            }
+            else if (!S.JuiceBattery && battery != null)
+            {
+                var b = battery; battery = null;
+                b.Dispose();
+                BatteryChanged();
+            }
+        }
+
+        void ApplyBattery(Snapshot s)
+        {
+            foreach (var d in s.Devices)
+            {
+                var j = battery == null ? null : JuiceBattery.Match(battery.Current, d);
+                d.Battery = j == null ? -1 : j.Percent;
+                d.BatteryCharging = j != null && j.Charging;
+            }
+        }
+
+        void BatteryChanged()
+        {
+            ApplyBattery(Snap);
+            panel.ModelChanged();
+        }
+
         public void OnSnapshot(Snapshot s)
         {
             ApplyNames(s);
+            ApplyBattery(s);
             // Windows couldn't report a volume this time: keep showing the last real one
             foreach (var d in s.Devices.Concat(s.Inputs))
                 if (!d.VolKnown && FindDev(d.Id) is DevSnap old) { d.Vol = old.Vol; d.Muted = old.Muted; }
@@ -399,6 +434,7 @@ namespace Echoa
             if (!S.ShazamButton && ShazamPhase != ShazamPhase.Idle) { CancelShazam(); ShowShazamIdle(); }
             if (!S.MicFooter) MicTest(false);
             tray.WheelEnabled = S.ScrollTray;
+            StartBattery();
             if (S.CapsOn) foreach (var d in Snap.Devices) engine.EnforceCap(d.Id);
             SaveSoon();
             PanelVisibility();
@@ -487,7 +523,7 @@ namespace Echoa
             var d = Default;
             int pct = d == null ? 0 : (int)Math.Round(d.Vol * 100);
             bool muted = d != null && d.Muted, empty = d == null;
-            string tip = d == null ? "Echoa · no output device" : d.Name + " · " + (muted ? "muted" : pct + "%");
+            string tip = d == null ? "Echoa · no output device" : Ux.Ellipsize(d.Name, 90) + " · " + (muted ? "muted" : pct + "%");
             if (!force && pct == trayPct && muted == trayMuted && empty == trayEmpty && tip == trayTip) return;
             trayPct = pct; trayMuted = muted; trayEmpty = empty; trayTip = tip;
             tray.Update(TrayArt.Render(pct / 100f, muted || empty, SystemInformation.SmallIconSize.Width), tip);
@@ -522,6 +558,7 @@ namespace Echoa
                 else if (shazamSeen) ShowShazamIdle();
             }
             if (!panel.Visible && micMeter != null) MicTest(false);
+            if (panel.Visible && battery != null) battery.Reload(true);   // a file that went stale since the last change
             bool on = panel.Visible && S.NowPlaying;
             if (on && !mediaTimer.Enabled) { media.Refresh(); mediaTimer.Start(); }
             else if (!on && mediaTimer.Enabled) mediaTimer.Stop();
@@ -747,6 +784,25 @@ namespace Echoa
             m.Items.Add(Mi(a.Muted ? "Unmute" : "Mute", () => AppMute(d.Id, a.Key, !a.Muted)));
             if (!a.System && S.AppVolumes.TryGetValue(a.Exe, out float rem))
                 m.Items.Add(Mi("Forget remembered volume (" + (int)Math.Round(rem * 100) + ")", () => { ForgetAppVolume(a.Exe); main?.ModelChanged(); }));
+            // "Move to..." only where Windows lets us (checked once at start); otherwise the item isn't there at all
+            if (engine.Out.Supported && !a.System && a.Pids.Count > 0)
+            {
+                var mv = Mi("Move to\u2026", null);
+                var sub = Menus.Make(menu.Font);
+                foreach (var dev in Snap.Devices)
+                {
+                    bool here = a.OutputId != null && string.Equals(a.OutputId, dev.Id, StringComparison.OrdinalIgnoreCase);
+                    if (S.Devices.TryGetValue(dev.Id, out var dp) && dp.Hidden && !here) continue;
+                    string id = dev.Id;
+                    var it = Mi(Ux.Ellipsize(dev.Name, 48), () => engine.SetAppOutput(a.Key, id), true, here);
+                    if (dev.Name.Length > 48) it.ToolTipText = dev.Name;
+                    sub.Items.Add(it);
+                }
+                sub.Items.Add(new ToolStripSeparator());
+                sub.Items.Add(Mi("Default", () => engine.SetAppOutput(a.Key, null), true, a.OutputId == null));
+                mv.DropDown = sub;
+                m.Items.Add(mv);
+            }
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Mi("Hide " + a.Name, () => { S.HiddenApps[a.Exe] = a.Name; SaveSoon(); panel.ModelChanged(); main?.ModelChanged(); }));
             ShowMenu(m, screen);
@@ -768,6 +824,7 @@ namespace Echoa
             Safe(shazamMsgTimer.Stop);
             Safe(S.Save);
             Safe(media.Dispose);
+            Safe(() => battery?.Dispose());
             Safe(engine.Dispose);
             Safe(tray.Dispose);
             ExitThread();

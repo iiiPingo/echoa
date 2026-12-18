@@ -31,6 +31,7 @@ namespace Echoa
         public static Color ThumbOuter => P.ThumbOuter;
         public static Color ThumbEdge => P.ThumbEdge;
         public static Color Red => P.Red;
+        public static Color Amber => P.Amber;         // low-battery pill (25% or less); Red at 15% or less
         public static Color Shadow => P.Shadow;       // mic picker drop shadow
         public static Color MenuBack => P.MenuBack;
         public static Color MenuHi => P.MenuHi;
@@ -305,7 +306,7 @@ namespace Echoa
     {
         public ThemeMode Mode;
         public Color Bg, Nav, Card, CardSoft, CardHi, CardHover, RowIdle, NavHover, Field, Chip, Border, Hairline,
-            Text, Sub, Dim, Track, ThumbOuter, ThumbEdge, Red, Shadow, MenuBack, MenuHi, MenuSep;
+            Text, Sub, Dim, Track, ThumbOuter, ThumbEdge, Red, Amber, Shadow, MenuBack, MenuHi, MenuSep;
         // the gradient: top and bottom of the page, how strongly the accent glows in the top right corner (A) and its partner
         // colour in the bottom left (B), the side menu's shade, the lit edge of raised surfaces and the sunken well
         public Color CanvasTop, CanvasBottom, NavShade, EdgeTop, EdgeBottom, Well;
@@ -344,7 +345,7 @@ namespace Echoa
             GCard = W(13), GCardSoft = W(8), GCardHi = W(21), GCardHover = W(26), GRowIdle = W(5), GNavHover = W(9), GChip = W(18),
             GBorder = W(30), GHairline = W(17), GTrack = W(30),
             Field = H(0x121118),
-            Text = H(0xF5F4F8), Sub = H(0xC6C4D0), Dim = H(0x9C9AA8), Red = Color.FromArgb(255, 160, 156),
+            Text = H(0xF5F4F8), Sub = H(0xC6C4D0), Dim = H(0x9C9AA8), Red = Color.FromArgb(255, 160, 156), Amber = H(0xFFC857),
             ThumbOuter = H(0xF4F2F8), ThumbEdge = H(0x3A3846),
             Shadow = Color.FromArgb(90, 0, 0, 0), MenuBack = H(0x1F1E27), MenuHi = H(0x2D2C36), MenuSep = H(0x302F3A),
         }.Done();
@@ -358,7 +359,7 @@ namespace Echoa
             GCard = W(10), GCardSoft = W(6), GCardHi = W(16), GCardHover = W(22), GRowIdle = W(3), GNavHover = W(8), GChip = W(15),
             GBorder = W(32), GHairline = W(22), GTrack = W(30),
             Field = H(0x0B0B0E),
-            Text = G(242), Sub = G(178), Dim = G(140), Red = Color.FromArgb(255, 112, 112),
+            Text = G(242), Sub = G(178), Dim = G(140), Red = Color.FromArgb(255, 112, 112), Amber = H(0xFFC24D),
             ThumbOuter = G(236), ThumbEdge = H(0x2A2A31),
             Shadow = Color.FromArgb(0, 0, 0, 0), MenuBack = H(0x0E0E12), MenuHi = H(0x1D1D23), MenuSep = H(0x24242B),
         }.Done();
@@ -372,7 +373,7 @@ namespace Echoa
             GCard = W(208), GCardSoft = W(140), GCardHi = W(240), GCardHover = W(170), GRowIdle = W(90), GNavHover = K(9), GChip = K(10),
             GBorder = K(30), GHairline = K(22), GTrack = K(34),
             Field = H(0xFFFFFF),
-            Text = H(0x18181D), Sub = H(0x4A4954), Dim = H(0x5A5964), Red = H(0xB3261E),
+            Text = H(0x18181D), Sub = H(0x4A4954), Dim = H(0x5A5964), Red = H(0xB3261E), Amber = H(0x8A5A00),
             ThumbOuter = H(0xFFFFFF), ThumbEdge = H(0xC9C7D2),
             Shadow = Color.FromArgb(30, 20, 16, 40), MenuBack = H(0xFFFFFF), MenuHi = H(0xEFEEF4), MenuSep = H(0xE3E2E9),
         }.Done();

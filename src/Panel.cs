@@ -57,7 +57,7 @@ namespace Echoa
             public AppSnap A;
             public bool Default, Open;
             public int AppCount;
-            public Rectangle R, Icon, Mute, Zone, Num, Chip, Fold, Clip;   // Clip: visible part while folding (Empty = all)
+            public Rectangle R, Icon, Mute, Zone, Num, Chip, Fold, Clip, Batt;   // Clip: visible part while folding (Empty = all)
             public string Key;
         }
 
@@ -322,6 +322,14 @@ namespace Echoa
                         string t = ChipText(r.AppCount);
                         int tw = TextRenderer.MeasureText(t, fSmall, Size.Empty, TextFormatFlags.NoPadding).Width + S(18);
                         r.Chip = new Rectangle(b.Right - S(10) - tw, b.Y + S(8), tw, S(22));
+                    }
+                    // headphone battery from Juice: a small pill left of the chip (or the fold arrow)
+                    r.Batt = Rectangle.Empty;
+                    if (r.D.Battery >= 0)
+                    {
+                        int bw = Ux.TextW(r.D.Battery + "%", fSmall) + S(16) + (r.D.BatteryCharging ? S(9) : 0);
+                        int edge = !r.Fold.IsEmpty ? r.Fold.X - S(6) : !r.Chip.IsEmpty ? r.Chip.X - S(6) : b.Right - S(10);
+                        r.Batt = new Rectangle(edge - bw, b.Y + S(9), bw, S(20));
                     }
                 }
                 else if (r.K == RK.App)
@@ -746,6 +754,11 @@ namespace Echoa
                 if (!picking && !songCardOpen && npShown && Hov("np#shz")) DrawShazamTooltip(g);
                 if (picking) DrawPicker(g);
                 if (songCardOpen) DrawSongCard(g);
+                if (mouseIn && nameTipKey != null)
+                {
+                    string tt = NameTipAt(mouse, out var ta);
+                    if (tt != null) DrawNameTip(g, tt, ta);
+                }
             }
         }
 
@@ -880,6 +893,36 @@ namespace Echoa
 
         Rectangle GearRect { get { int fy = Height - FooterH; return new Rectangle(W - Pad - S(36), fy + (FooterH - S(32)) / 2, S(32), S(32)); } }
 
+        // where a device's name is drawn (it ends in "..." when it doesn't fit)
+        Rectangle DeviceNameRect(Row r)
+        {
+            int nx = r.R.X + S(56), right = !r.Batt.IsEmpty ? r.Batt.X - S(8) : !r.Fold.IsEmpty ? r.Fold.X - S(6) : r.Chip.IsEmpty ? r.R.Right - S(10) : r.Chip.X - S(8);
+            return new Rectangle(nx, r.R.Y + S(7), Math.Max(0, right - nx), S(24));
+        }
+
+        void DrawBattery(Graphics g, Row r)
+        {
+            var b = r.Batt;
+            if (b.IsEmpty || b.Width <= 0 || b.Height <= 0) return;
+            int pct = r.D.Battery;
+            Color tone = pct <= 15 ? Theme.Red : pct <= 25 ? Theme.Amber : Color.Empty;
+            Color fill = tone.IsEmpty ? Theme.Chip : Theme.Mix(Theme.Chip, tone, 0.24f);
+            Color ink = tone.IsEmpty ? Theme.Sub : tone;
+            Theme.Fill(g, b, fill, b.Height / 2f);
+            var tr = b;
+            if (r.D.BatteryCharging)
+            {
+                float bw = S(6), bh = S(10), x0 = b.X + S(8), y0 = b.Y + (b.Height - bh) / 2f;
+                g.FillPolygon(Surface.Brush(ink), new[]
+                {
+                    new PointF(x0 + bw * 0.62f, y0), new PointF(x0, y0 + bh * 0.58f), new PointF(x0 + bw * 0.46f, y0 + bh * 0.58f),
+                    new PointF(x0 + bw * 0.36f, y0 + bh), new PointF(x0 + bw, y0 + bh * 0.38f), new PointF(x0 + bw * 0.54f, y0 + bh * 0.38f),
+                });
+                tr = new Rectangle(b.X + S(9), b.Y, b.Width - S(9), b.Height);
+            }
+            Ux.Text(g, pct + "%", fSmall, tr, ink, C);
+        }
+
         void DrawDevice(Graphics g, Row r)
         {
             var d = r.D;
@@ -910,15 +953,17 @@ namespace Echoa
             }
 
             // name + sub
-            int nx = r.R.X + S(56), right = !r.Fold.IsEmpty ? r.Fold.X - S(6) : r.Chip.IsEmpty ? r.R.Right - S(10) : r.Chip.X - S(8);
             if (!r.Fold.IsEmpty) DrawFold(g, r);
-            var nameR = new Rectangle(nx, r.R.Y + S(7), Math.Max(0, right - nx), S(24));
+            var nameR = DeviceNameRect(r);
+            int nx = nameR.X;
             int nw = Math.Min(nameR.Width, TextRenderer.MeasureText(g, d.Name, fName, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + S(2));
             Ux.Text(g, d.Name, fName, new Rectangle(nameR.X, nameR.Y, nw, nameR.Height), Theme.Text, L);
             string sub = d.Sub ?? "";
             if (host.S.Devices.TryGetValue(d.Id, out var pr) && pr.Hidden) sub = sub.Length > 0 ? sub + " · hidden" : "hidden";
             if (sub.Length > 0 && nameR.Right - (nameR.X + nw + S(6)) > S(30))
                 Ux.Text(g, sub, fSmall, Rectangle.FromLTRB(nameR.X + nw + S(6), nameR.Y + S(1), nameR.Right, nameR.Bottom), Theme.Dim, L);
+
+            if (!r.Batt.IsEmpty) DrawBattery(g, r);
 
             // apps chip (peek without switching)
             if (!r.Chip.IsEmpty)
@@ -1344,6 +1389,16 @@ namespace Echoa
                 Theme.Disc(g, mc, S(6), Theme.Card);
                 Drawn.Glyph(g, Theme.GMute, fIconTiny, new Rectangle((int)mc.X - S(6), (int)mc.Y - S(6), S(12), S(12)), Theme.Sub, C);
             }
+            if (a.OutputId != null)
+            {
+                // this app was moved to another output: a small arrow badge on the top right of its icon
+                var oc = new PointF(iconR.Right - S(1), iconR.Y + S(1));
+                Theme.Disc(g, oc, S(6), Theme.Card);
+                var pen = Surface.PenOf(Theme.AccentText, Math.Max(1f, s * 1.3f));
+                float u = Math.Max(1f, s);
+                g.DrawLine(pen, oc.X - 3 * u, oc.Y, oc.X + 3 * u, oc.Y);
+                g.DrawLines(pen, new[] { new PointF(oc.X + 0.5f * u, oc.Y - 2.5f * u), new PointF(oc.X + 3 * u, oc.Y), new PointF(oc.X + 0.5f * u, oc.Y + 2.5f * u) });
+            }
             var nameR = Rectangle.FromLTRB(r.R.X + S(84), r.R.Y, r.Zone.X - S(4), r.R.Bottom);
             Ux.Text(g, a.Name, fBody, nameR, a.Muted ? Theme.Dim : a.Active ? Theme.Text : Theme.Sub, L);
             DrawSlider(g, r.Key, r.Zone, a.Vol, a.Muted, Hov(r.Key + "#slider"), drag != null && drag.Key == r.Key);
@@ -1436,9 +1491,83 @@ namespace Echoa
         }
 
         // ------------------------------------------------------------ mouse
+        // ------------------------------------------------------------ full name of a cut-off device name
+        // Drawn inside the flyout, right away (no timer): only shown while the pointer is on a name that ends in "..."
+        Point mouse;
+        bool mouseIn;
+        string nameTipKey;
+
+        string NameTipAt(Point p, out Rectangle anchor)
+        {
+            anchor = Rectangle.Empty;
+            if (!mouseIn || drag != null || songCardOpen) return null;
+            if (picking)
+            {
+                var list = host.Snap.Inputs;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var row = PickRow(i);
+                    if (!row.Contains(p)) continue;
+                    var d = list[i];
+                    int w = row.Right - (d.Muted ? S(62) : S(12)) - (row.X + S(56));
+                    if (!Ux.Cut(d.Name, d.Id == host.Snap.DefaultInputId ? fName : fBody, w)) return null;
+                    anchor = row;
+                    return d.Name;
+                }
+                return null;
+            }
+            if (host.MicOn && p.Y >= Height - FooterH)
+            {
+                var mic = host.Mic;
+                var info = MicInfo;
+                if (mic == null || host.MicTesting || !info.Contains(p)) return null;
+                if (!Ux.Cut(mic.Name, fSmall, info.Right - S(24) - (info.X + S(8)))) return null;
+                anchor = info;
+                return mic.Name;
+            }
+            if (p.Y < ListTop || p.Y >= ListTop + viewH || foldAnim.Enabled) return null;
+            foreach (var r in rows)
+            {
+                if (r.K != RK.Device || !r.R.Contains(p)) continue;
+                if (!r.Batt.IsEmpty && r.Batt.Contains(p)) { anchor = r.Batt; return "Battery from Juice" + (r.D.BatteryCharging ? ", charging" : ""); }
+                var nr = DeviceNameRect(r);
+                if (!nr.Contains(p) || !Ux.Cut(r.D.Name, fName, nr.Width)) return null;
+                anchor = nr;
+                return r.D.Name;
+            }
+            return null;
+        }
+
+        void UpdateNameTip()
+        {
+            string t = NameTipAt(mouse, out var a);
+            string key = t == null ? null : t + "|" + a;
+            if (key == nameTipKey) return;
+            nameTipKey = key;
+            Invalidate();
+        }
+
+        void DrawNameTip(Graphics g, string text, Rectangle a)
+        {
+            const TextFormatFlags F = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+            int maxW = Math.Max(S(80), W - Pad * 2 - S(16));
+            var sz = TextRenderer.MeasureText(g, text, fSmall, new Size(maxW, int.MaxValue), F);
+            int tw = Math.Min(maxW, sz.Width) + S(16), th = sz.Height + S(12);
+            int tx = Math.Max(Pad, Math.Min(W - Pad - tw, a.X));
+            int ty = a.Bottom + S(4);
+            if (ty + th > Height - S(4)) ty = Math.Max(S(4), a.Y - th - S(4));
+            var r = new Rectangle(tx, ty, tw, th);
+            Theme.Fill(g, Rectangle.Inflate(r, S(2), S(2)), Theme.Shadow, S(8));
+            Surface.DrawCard(g, r, Theme.MenuBack, S(6), s, 1.0f);
+            if (Theme.Hairline.IsEmpty) Theme.Stroke(g, r, Theme.Border, S(6), Math.Max(1f, s));
+            Ux.Text(g, text, fSmall, new Rectangle(r.X + S(8), r.Y, r.Width - S(16), r.Height), Theme.Text, F);
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            mouse = e.Location; mouseIn = true;
+            UpdateNameTip();
             bool inList = !picking && !songCardOpen && e.Y >= ListTop && e.Y < ListTop + viewH;
             if (inList != pointerInList) { pointerInList = inList; if (contentH > viewH) Invalidate(); }
             if (drag != null) { ApplyDrag(e.X, false); return; }
@@ -1451,6 +1580,8 @@ namespace Echoa
         {
             base.OnMouseLeave(e);
             pointerInList = false;
+            mouseIn = false;
+            if (nameTipKey != null) { nameTipKey = null; Invalidate(); }
             if ((hover != null || mouseDownHeld) && drag == null) { hover = null; mouseDownHeld = false; Invalidate(); }
         }
 

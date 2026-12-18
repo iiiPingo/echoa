@@ -29,6 +29,9 @@ namespace Echoa
         public readonly ConcurrentDictionary<string, byte> AutoDefault = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
         public readonly ConcurrentDictionary<string, string> Fallback = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         static readonly int MyPid = Process.GetCurrentProcess().Id;
+        // per-app output ("Move to..."): only used from the audio thread; Out.Supported is what the menu looks at
+        public readonly AppOutput Out = new AppOutput(AppOutput.OpenReal, Log.Note);
+        readonly Dictionary<int, string> outCache = new Dictionary<int, string>();   // pid -> device id it was moved to ("" = none)
 
         readonly IAudioSink sink;
         readonly SynchronizationContext ui;
@@ -76,6 +79,7 @@ namespace Echoa
                 if (devs.Count == 0) reconnects = 6;   // at sign-in the audio service may not be ready yet
             }
             catch (Exception ex) { Log.Crash(ex); reconnects = 6; }
+            try { Out.Init(); } catch (Exception ex) { Log.Crash(ex); }
             healthTimer = new Timer(_ => Post(CheckAudio), null, HealthMs, HealthMs);
             foreach (var a in q.GetConsumingEnumerable())
             {
@@ -225,7 +229,7 @@ namespace Echoa
             try { MakeDefault(id); }
             catch (Exception ex) { Log.Crash(ex); Publish(); }   // put the UI back to what Windows really has
         });
-        public void Refresh() => Post(() => { SyncDevices(false); foreach (var d in devs.Values) SyncSessions(d, false); Publish(); });
+        public void Refresh() => Post(() => { outCache.Clear(); SyncDevices(false); foreach (var d in devs.Values) SyncSessions(d, false); Publish(); });
 
         static float Clamp(float v) => v < 0 ? 0 : v > 1 ? 1 : v;
 
@@ -561,6 +565,7 @@ namespace Echoa
             }
             if (devices)
             {
+                outCache.Clear();
                 SyncDevices(false);
                 SyncInputs();
                 var def = GetDefaultId();
@@ -588,9 +593,15 @@ namespace Echoa
                         catch { continue; }
                         if (st == SessionState.Expired) continue;
                         if (a == null) a = new AppSnap { Key = s.Info.Key, Exe = s.Info.Exe, Name = s.Info.Name, Icon = s.Info.Icon, System = s.Info.System, Vol = v, Muted = m };
+                        if (s.Pid > 0 && !a.Pids.Contains(s.Pid)) a.Pids.Add(s.Pid);
                         if (st == SessionState.Active && !a.Active) { a.Active = true; a.Vol = v; a.Muted = m; }
                     }
-                    if (a != null) ds.Apps.Add(a);
+                    if (a != null)
+                    {
+                        if (Out.Supported && !a.System)
+                            foreach (var pid in a.Pids) { string o = OutputOf(pid); if (o.Length > 0) { a.OutputId = o; break; } }
+                        ds.Apps.Add(a);
+                    }
                 }
                 ds.Apps.Sort((x, y) => x.System != y.System ? (x.System ? 1 : -1) : string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase));
                 snap.Devices.Add(ds);
@@ -606,6 +617,26 @@ namespace Echoa
             snap.Inputs.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase));
             ToUi(() => sink.OnSnapshot(snap));
         }
+
+        string OutputOf(int pid)
+        {
+            if (outCache.TryGetValue(pid, out var o)) return o;
+            o = Out.Current(pid) ?? "";
+            outCache[pid] = o;
+            return o;
+        }
+
+        // move every process of an app to a device (null = back to Default), then show it
+        public void SetAppOutput(string appKey, string deviceId) => Post(() =>
+        {
+            var pids = new List<int>();
+            foreach (var d in devs.Values)
+                foreach (var s in d.Sessions.Values)
+                    if (s.Info.Key == appKey && s.Pid > 0 && !pids.Contains(s.Pid)) pids.Add(s.Pid);
+            if (pids.Count == 0) return;
+            if (Out.Move(pids, deviceId)) foreach (var pid in pids) outCache[pid] = deviceId ?? "";
+            Publish();
+        });
 
         // a failed read leaves VolKnown false, so a made-up 0 is never shown or remembered
         static void ReadVolume(Dev d, DevSnap ds)

@@ -1,5 +1,10 @@
-Echoa 1.9.2: volume mixer for the tray (formerly Sip)
-=====================================================
+Echoa 1.11.0: volume mixer for the tray (formerly Sip)
+======================================================
+
+NEW IN 1.11.0
+- Cleaner device names. Windows' "2- " in front of a name and the "(2- ...)" tacked on the end are hidden. Your own name from the Devices page always wins. Long names end in "..." and show the full name when you point at them.
+- Headphone battery from Juice. If Juice is running, a small percentage shows next to your headphones in the flyout (amber at 25% or less, red at 15% or less). It only reads the file Juice writes, and shows nothing when it can't be sure which device it is. Turn it off in Settings > Flyout.
+- Move an app to another output. Right-click an app in the flyout, choose Move to, and pick an output or Default. Apps that were moved get a small arrow on their icon. It uses the same Windows setting as Settings > Sound > Volume mixer; if your Windows doesn't allow it, the item is simply not there.
 
 NEW IN 1.10.0
 - New premium look: a gradient background with a soft accent glow in Dark, OLED and Light, glass cards, and sharp drawn icons.

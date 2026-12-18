@@ -88,7 +88,7 @@ namespace Echoa
         {
             "; Echoa settings. Echoa rewrites this file; edit it while Echoa is closed.",
             "volumememory=1", "appmemory=0", "scrolltray=1", "scrollstep=5", "blocksteal=1", "rules=1", "limits=1", "rampup=0",
-            "nowplaying=1", "accent=#123456", "theme=oled", "simpleflyout=1", "micfooter=0", "sidebarcollapsed=1", "shazambutton=0", "smoothui=1", "zoom=115", "window=-8,10,-1200,-700",
+            "nowplaying=1", "accent=#123456", "theme=oled", "simpleflyout=1", "micfooter=0", "sidebarcollapsed=1", "shazambutton=0", "juicebattery=0", "smoothui=1", "zoom=115", "window=-8,10,-1200,-700",
             "dev.{id}=hide=1|nosteal=0|vol=0.37|cap=0.8|auto=1|fallback={other}|name=Desk|label=Speakers",
             "app.spotify.exe=0.42", "hideapp.game.exe=Game",
         };
@@ -112,6 +112,9 @@ namespace Echoa
             // pictures of every page and the flyout in every theme: EchoaTests.exe render <dir>
             if (args.Length == 2 && args[0] == "render") { RenderThemes(args[1]); return 0; }
             if (args.Length == 1 && args[0] == "live") return LiveCheck();
+            if (args.Length == 2 && args[0] == "pillshot") return PillShot(args[1]);
+            if (args.Length == 1 && args[0] == "handles") { T("handles", HandlesFlat); return failed; }
+            if (args.Length == 1 && args[0] == "live-output") { int rc = 1; var th2 = new Thread(() => rc = LiveOutput()); th2.SetApartmentState(ApartmentState.MTA); th2.Start(); th2.Join(); return rc; }
 
             T("#2 wheel: small touchpad steps add up to one notch", WheelLogic);
             T("#10 locked file is never replaced", SettingsLocked);
@@ -140,6 +143,7 @@ namespace Echoa
             RunShazam();
             RunPolish();
             RunPremium();
+            RunJuiceNames();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed;
         }
