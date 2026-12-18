@@ -906,9 +906,21 @@ namespace Echoa
             if (b.IsEmpty || b.Width <= 0 || b.Height <= 0) return;
             int pct = r.D.Battery;
             Color tone = pct <= 15 ? Theme.Red : pct <= 25 ? Theme.Amber : Color.Empty;
-            Color fill = tone.IsEmpty ? Theme.Chip : Theme.Mix(Theme.Chip, tone, 0.24f);
-            Color ink = tone.IsEmpty ? Theme.Sub : tone;
-            Theme.Fill(g, b, fill, b.Height / 2f);
+            // the pill is its own battery gauge: filled from the left up to the percentage
+            Color fill = tone.IsEmpty ? Theme.AccentSoft : Theme.Mix(Theme.Chip, tone, 0.45f);
+            Color ink = Theme.Text;
+            Theme.Fill(g, b, Theme.Chip, b.Height / 2f);
+            float fw = Math.Max(b.Height, b.Width * Math.Min(100, pct) / 100f);
+            var state = g.Save();
+            try
+            {
+                using (var path = Surface.RoundPath(b, b.Height / 2f))
+                {
+                    g.SetClip(path, CombineMode.Intersect);
+                    Theme.Fill(g, new RectangleF(b.X, b.Y, fw, b.Height), fill, b.Height / 2f);
+                }
+            }
+            finally { g.Restore(state); }
             var tr = b;
             if (r.D.BatteryCharging)
             {
