@@ -1,40 +1,25 @@
 <p align="center"><img src="docs/logo.png" width="96" alt="Echoa logo"></p>
 <h1 align="center">Echoa</h1>
 <p align="center">A small, fast volume mixer for the Windows tray.</p>
-<p align="center"><a href="../../releases/latest"><b>Download the latest release</b></a></p>
+<p align="center"><a href="../../releases/latest"><b>Download Echoa</b></a></p>
 
-## Features
-- One click makes a device the Windows default output.
-- Per-app volumes with icons, for every device.
-- Stops a device (like a USB headset) from taking over the default when it connects.
-- Remembers volumes per device and per app, plus auto-switch rules.
-- Now playing strip with cover art and media controls.
-- A song button that finds what your PC is playing (games, videos, streams), with a history page.
-- Dark, OLED and Light themes with a soft gradient look, an accent colour and four text sizes (Settings > Look > Size).
-- Follows Minibar's "Apply theme to all apps" while it is running.
-- Scroll on the tray icon to change volume.
+## What it does
+- Switch your default output in one click.
+- Per-app volume for every device.
+- Stops a headset from taking over when you plug it in.
+- Now playing strip with media controls.
+- A song button that names what your PC is playing.
 
-Formerly called **Sip**. Old Sip settings are copied over on first start.
+## Requirements
+Windows 10 or 11.
 
 ## Install
-Get it from [Minibar](https://github.com/iiiPingo/minibar), or download the zip from [Releases](../../releases/latest), unzip it into its own folder and run `Echoa.exe`. If SmartScreen warns, click **More info > Run anyway** (the exe is unsigned).
+Get it from [Minibar](https://github.com/iiiPingo/minibar), or download the zip from [Releases](../../releases/latest), unzip it into its own folder and run `Echoa.exe`.
 
-Windows 10/11, nothing else to install. Release notes are on the [Releases](../../releases) page.
+If Windows SmartScreen warns, click **More info > Run anyway** (the app is not code-signed).
 
-## Build
-C# WinForms, .NET Framework 4.8.
-```
-cd src
-dotnet build -c Release
-```
-On Linux it builds against Mono (`mono-devel`).
-
-## Song finder
-The song button uses Shazam's unofficial endpoint, the same way [SongRec](https://github.com/marin-m/SongRec) does. It only goes online when you click it and sends a fingerprint, never the audio. It could stop working if Shazam changes that endpoint.
-
-## Third-party
-- [Lexend](https://fonts.google.com/specimen/Lexend), SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
-- The song fingerprint and Shazam request are ported from [SongRec](https://github.com/marin-m/SongRec) by marin-m, GPL-3.0.
+## Credits
+The song button sends an audio fingerprint (never the audio) to Shazam, only when you click it. Its code is ported from [SongRec](https://github.com/marin-m/SongRec) by marin-m (GPL-3.0). Lexend font: SIL OFL 1.1.
 
 ## License
-GPL-3.0 from 1.9.0, because the song finder is ported from SongRec (GPL-3.0). See `LICENSE`. Copyright (c) 2026 Anas (iiiPingo). Versions up to 1.8.0 were released under PolyForm Noncommercial 1.0.0.
+GPL-3.0 from version 1.9.0. See `LICENSE`. Copyright (c) 2026 Anas (iiiPingo). Versions up to 1.8.0 were released under PolyForm Noncommercial 1.0.0.

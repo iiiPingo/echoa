@@ -108,8 +108,7 @@ Install / update
 Coming from Sip: exit Sip first (right-click its ring > Exit Sip). Echoa brings over all of Sip's settings
 by itself the first time it starts, and moves "start with Windows" to Echoa. The old Sip folder can be deleted.
 
-1. Close the old Echoa first (right-click the ring > Exit Echoa), then unzip over it,
-   e.g. C:\Claude Projects\Echoa, and run Echoa.exe. Your settings carry over.
+1. Close the old Echoa first (right-click the ring > Exit Echoa), then unzip over it and run Echoa.exe. Your settings carry over.
    If Windows SmartScreen warns, click "More info" > "Run anyway" (it's unsigned).
 2. Echoa puts its ring on the taskbar by itself the first time it runs (Windows 11 normally hides new
    tray icons in the ^ overflow). It may take a few seconds to move out. If it ever doesn't:
