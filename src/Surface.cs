@@ -143,6 +143,7 @@ namespace Echoa
         public static void DrawCard(Graphics g, RectangleF r, Color baseFill, float rad, float scale, float elevation = 1f, bool shadow = false)
         {
             if (r.Width < 1f || r.Height < 1f) return;
+            if (Glaze.On) { Theme.Fill(g, r, baseFill, rad); return; }
             float s = Math.Max(1f, scale);
             elevation = Math.Max(0f, Math.Min(1.5f, elevation));
             float e1 = Math.Min(1f, elevation);
@@ -181,6 +182,7 @@ namespace Echoa
         public static void DrawAccentFill(Graphics g, RectangleF r, Color accent, float rad, float scale, float hoverT = 0f, float pressT = 0f)
         {
             if (r.Width < 1f || r.Height < 1f) return;
+            if (Glaze.On) { Glaze.Fill(r, accent, rad); return; }
             hoverT = Motion.Clamp01(hoverT);
             pressT = Motion.Clamp01(pressT);
             Color top = Theme.Mix(accent, Color.White, 0.20f + 0.10f * hoverT - 0.08f * pressT);
@@ -202,6 +204,7 @@ namespace Echoa
         {
             focusT = Motion.Clamp01(focusT);
             if (focusT <= 0.01f) return;
+            if (Glaze.On) { Glaze.Line(r, Color.FromArgb((int)(200 * focusT), Theme.Accent), rad, Math.Max(1.2f, 1.4f * scale)); return; }
             float s = Math.Max(1f, scale);
             var halo = RectangleF.Inflate(r, 1.5f * s, 1.5f * s);
             int glowA = (int)Math.Round((Theme.IsLight ? 52 : 44) * focusT);
@@ -237,7 +240,7 @@ namespace Echoa
 
             // Solid razor-sharp Theme.Accent fill (smoothly crossfaded with Dim when muted)
             Color activeFill = !enabled ? Theme.Dim : Theme.Mix(Theme.Accent, Theme.Dim, muteT);
-            float x = t.X + t.Width * val;
+            float x = Glaze.KnobX(t, val, Glaze.KnobW(s));
             float fillW = x - t.X;
             if (fillW >= 1f)
             {
@@ -287,6 +290,7 @@ namespace Echoa
             int a = (int)Math.Round(255 * Math.Max(0f, Math.Min(1f, alpha)) * (Theme.IsLight ? 0.72f : 0.65f));
             if (a <= 2) return;
             var r = new RectangleF(x, thumbY, w, thumbH);
+            if (Glaze.On) { Glaze.Fill(r, Color.FromArgb((int)(150 * Math.Max(0f, Math.Min(1f, alpha))), Theme.Wash), w / 2f); return; }
             using (var p = RoundPath(r, w / 2f))
                 g.FillPath(Brush(Color.FromArgb(a, baseCol)), p);
         }

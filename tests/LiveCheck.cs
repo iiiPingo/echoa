@@ -52,7 +52,7 @@ namespace Echoa
                 var pcm = Synth(16000 * 5);
                 var sig = ShazamSignature.Make(pcm, pcm.Length);
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var f = ShazamClient.Recognize(sig, null);
+                var f = ShazamClient.Recognize(sig, ShazamClient.TimeoutMs, null);
                 Console.WriteLine("LIVE shazam: answered in " + sw.ElapsedMilliseconds + " ms, " + (f == null ? "no match (expected for synthetic audio)" : "match: " + f.CopyText));
             }
             catch (Exception ex) { Console.WriteLine("LIVE shazam error: " + ex.GetType().Name + ": " + ex.Message); fails++; }

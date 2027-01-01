@@ -32,7 +32,7 @@ namespace Echoa
         // a 1px edge on OLED and Light (Dark has none)
         public static void Edge(Graphics g, RectangleF r, float rad, float s)
         {
-            if (Theme.Hairline.IsEmpty) return;
+            if (Theme.Hairline.IsEmpty || Glaze.On) return;
             Theme.Stroke(g, new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Theme.Hairline, rad, Math.Max(1, s));
         }
         public static void Cue(TextBox b, string text) { try { if (b.IsHandleCreated) SendMessage(b.Handle, 0x1501, (IntPtr)1, text); } catch { } }
@@ -43,8 +43,7 @@ namespace Echoa
         // Vertically centred text, centred by its capitals (2.0). GDI centres the font's whole line box, and Lexend's line box
         // on Windows (usWinAscent 1200, usWinDescent 390) puts the capitals about 0.055 em below the middle, so text sat low in
         // buttons, rows and pills. Every centred single line goes through here and is lifted by that amount.
-        const TextFormatFlags MeasureFlags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
-        public static int TextW(string text, Font f) => string.IsNullOrEmpty(text) ? 0 : TextRenderer.MeasureText(text, f, Size.Empty, MeasureFlags).Width;
+        public static int TextW(string text, Font f) => string.IsNullOrEmpty(text) ? 0 : Glaze.Measured(text, f);
         // true when the text is wider than the room it is drawn in (so it ends in "...") and the full text deserves a tooltip
         public static bool Cut(string text, Font f, int width) => width > 0 && TextW(text, f) > width;
         // for text Windows draws itself (tray tooltip): cut to a number of characters with an ellipsis
@@ -52,6 +51,7 @@ namespace Echoa
 
         public static void Text(IDeviceContext dc, string text, Font f, Rectangle r, Color c, TextFormatFlags flags)
         {
+            if (Glaze.On) { Glaze.Text(text, f, r, c, flags); return; }
             if ((flags & TextFormatFlags.VerticalCenter) != 0 && (flags & TextFormatFlags.WordBreak) == 0 && f != null)
             {
                 float dpi = dc is Graphics g ? g.DpiY : 96f;
@@ -67,7 +67,7 @@ namespace Echoa
         public static int CapLift(Font f, float dpi)
         {
             float em = LiftEm(f);
-            float emPx = f.SizeInPoints * dpi / 72f;
+            float emPx = Theme.EmPx(f, dpi);
             return (int)Math.Round(em * emPx, MidpointRounding.AwayFromZero);
         }
 
@@ -102,6 +102,14 @@ namespace Echoa
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         }
         protected int S(float v) => (int)Math.Round(v * s);
+
+        // On the stage the control itself paints only what lies behind it, and the same drawing code says what the stage shows.
+        protected abstract void Draw(PaintEventArgs e);
+        protected sealed override void OnPaint(PaintEventArgs e) { if (GlassHost.Shows(this)) Theme.Back(e.Graphics, this); else Draw(e); }
+        internal void Compose() => Draw(new PaintEventArgs(Glaze.Nowhere, ClientRectangle));
+        public new void Invalidate() { if (!GlassHost.Wake(this)) base.Invalidate(); }
+        protected override void OnInvalidated(InvalidateEventArgs e) { base.OnInvalidated(e); GlassHost.Wake(this); }
+
         // the focus ring shows only when the keyboard moved the focus here (see FocusRing)
         protected bool Ring => FocusRing.Show(this);
         public bool TakesFocus { get => GetStyle(ControlStyles.Selectable); set { SetStyle(ControlStyles.Selectable, value); TabStop = value; } }
@@ -117,8 +125,7 @@ namespace Echoa
             s = scale;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Bg;
-            Padding = new Padding(S(11), S(8), S(11), S(5));
-            Box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = Theme.Ui(10f), Dock = DockStyle.Fill };
+            Box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = Theme.Ui(10f), AutoSize = false };
             Box.GotFocus += (o, e) => Invalidate();
             Box.LostFocus += (o, e) => Invalidate();
             Box.MouseEnter += (o, e) => { hover = true; Invalidate(); };
@@ -126,6 +133,46 @@ namespace Echoa
             Controls.Add(Box);
         }
         int S(float v) => (int)Math.Round(v * s);
+        protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); if (Box == null) return; int tall = StageField.Tall(Box.Font); Box.SetBounds(S(14), (Height - tall) / 2 - Ux.CapLift(Box.Font, 96), Math.Max(1, Width - S(28)), tall); }
+        public new void Invalidate() { if (!GlassHost.Wake(this)) base.Invalidate(); }
+        protected override void OnInvalidated(InvalidateEventArgs e) { base.OnInvalidated(e); GlassHost.Wake(this); }
+
+        // On the stage: the real text box still takes the keys, but shows nothing itself (what it shows would be in the picture
+        // behind the glass), and this passes the mouse on to it.
+        StageField field;
+        /// <summary>What an empty box stands for. Windows draws it when it paints the box itself, the stage draws it here.</summary>
+        public string Hint { get => hint; set { value = value ?? ""; if (value == hint) return; hint = value; Ux.Cue(Box, hint); Invalidate(); } }
+        string hint = "";
+        internal void Hide(bool on)
+        {
+            Box.Region = on ? new Region(Rectangle.Empty) : null;
+            Cursor = on ? Cursors.IBeam : Cursors.Default;
+        }
+        internal void Compose()
+        {
+            if (field == null) field = new StageField(Box, Invalidate);
+            float u = s, focusT = Glaze.S(this, "f", Box.Focused ? 1 : 0, 18, 1);
+            var r = new RectangleF(S(2), S(2), Width - S(4), Height - S(4));
+            Glaze.Control(r, r.Height / 2, focusT);
+            if (focusT > .01f) Glaze.Line(r, Color.FromArgb((int)(120 * focusT), Theme.Accent), r.Height / 2, Math.Max(1, 1.2f * u));
+            if (hover && !Box.Focused) Glaze.Hot(r, r.Height / 2, false);
+            var was = Glaze.Frame.Part;
+            Glaze.Frame.Part = this;
+            if (Hint.Length > 0 && Box.TextLength == 0) Glaze.Text(Hint, Box.Font, Box.Bounds, Theme.Dim, Ux.L);
+            field.Compose(Glaze.Frame, Glaze.Layer, "b", Glaze.M(Box.Bounds), Glaze.Alpha, u);
+            Glaze.Frame.Part = was;
+        }
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || !GlassHost.Shows(this)) return;
+            int x = Math.Max(0, Math.Min(Box.Width - 1, e.X - Box.Left)), y = Math.Max(0, Math.Min(Box.Height - 1, e.Y - Box.Top));
+            Box.Focus();
+            SendMessage(Box.Handle, e.Clicks == 2 ? 0x203 : 0x201, (IntPtr)1, (IntPtr)((y << 16) | (x & 0xFFFF)));      // it takes the mouse itself until the button is let go
+        }
+        protected override void Dispose(bool disposing) { if (disposing) field?.Dispose(); base.Dispose(disposing); }
+
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
         protected override void OnPaint(PaintEventArgs e)
@@ -133,6 +180,7 @@ namespace Echoa
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Theme.Back(g, this);
+            if (GlassHost.Shows(this)) return;
             float focusT = Motion.Tween(this, "focus", Box.Focused ? 1f : 0f, 140f);
             float hovT = Motion.Tween(this, "hov", hover ? 1f : 0f, 130f);
             float inset = Math.Max(2f, 2f * s);
@@ -142,7 +190,7 @@ namespace Echoa
             Theme.Stroke(g, r, Theme.Mix(Theme.Border, Theme.Sub, 0.35f * hovT), S(6), Math.Max(1f, s));
             Surface.DrawFocusRing(g, r, S(6), s, focusT);
         }
-        protected override void OnClick(EventArgs e) { base.OnClick(e); Box.Focus(); }
+        protected override void OnClick(EventArgs e) { base.OnClick(e); if (!Box.Focused) Box.Focus(); }
     }
 
     // Apple/iOS-style spring-sliding toggle switch with mid-flight thumb stretch and luminous accent fill.
@@ -166,15 +214,37 @@ namespace Echoa
         // the height that shows the whole hint at this width (it wraps onto as many lines as it needs)
         public int HeightFor(int width)
         {
-            if (Hint == null) return S(28);
-            var sz = TextRenderer.MeasureText(Hint, fHint, new Size(Math.Max(1, width - S(54)), 10000), HintFlags);
-            return S(24) + S(2) + Math.Max(fHint.Height, sz.Height) + S(2);
+            if (Hint == null) return S(32);
+            var sz = TextRenderer.MeasureText(Hint, fHint, new Size(Math.Max(1, width - S(64)), 10000), HintFlags);
+            return S(24) + Math.Max(fHint.Height, sz.Height) + S(4);
         }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = down = false; Invalidate(); }
-        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left && Enabled) { down = true; Invalidate(); } }
-        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); if (down) { down = false; Invalidate(); } }
-        protected override void OnClick(EventArgs e) { base.OnClick(e); Focus(); if (!Enabled) return; On = !On; Changed?.Invoke(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; if (!Capture) { down = false; hand = null; } Invalidate(); }
+        // the knob can be dragged across; let go, it takes the nearer side
+        float? hand;
+        int from;
+        bool dragged;
+        RectangleF Pill => new RectangleF(Width - S(46), (Height - S(24)) / 2, S(44), S(24));
+        internal RectangleF PillForTest => Pill;
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); dragged = false; if (e.Button == MouseButtons.Left && Enabled) { down = true; from = e.X; Invalidate(); } }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!down || hand == null && Math.Abs(e.X - from) < S(5)) return;
+            dragged = true;
+            hand = Motion.Clamp01((e.X - Pill.X - Pill.Height / 2) / Math.Max(1, Pill.Width - Pill.Height));
+            Invalidate();
+        }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (!down) return;
+            bool want = hand > .5f, moved = hand != null;
+            down = false; hand = null;
+            Invalidate();
+            if (moved && want != on) { Focus(); On = want; Changed?.Invoke(); }
+        }
+        protected override void OnClick(EventArgs e) { base.OnClick(e); if (dragged) { dragged = false; return; } Focus(); if (!Enabled) return; On = !On; Changed?.Invoke(); }
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
@@ -183,19 +253,29 @@ namespace Echoa
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Draw(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Theme.Back(g, this);
+            if (Glaze.On)
+            {
+                var at = Pill;
+                Glaze.Switch(this, at, on, down && Enabled, !Enabled, hand);
+                if (Ring) Surface.DrawFocusRing(g, RectangleF.Inflate(at, S(2), S(2)), at.Height, s, 1);
+                float lit = Glaze.S(this, "h", hover && Enabled ? 1 : 0, 18, 1);
+                var words = new Rectangle(0, Hint != null ? 0 : (Height - S(24)) / 2, Math.Max(0, Width - S(64)), S(24));
+                Ux.Text(g, Text, Font, words, Enabled ? Color.FromArgb((int)(255 * (.88f + .12f * lit)), Theme.Text) : Theme.Dim, Ux.L);
+                if (Hint != null) Ux.Text(g, Hint, fHint, new Rectangle(0, words.Bottom, words.Width, Math.Max(0, Height - words.Bottom)), Theme.Sub, HintFlags);
+                return;
+            }
 
             float t = Motion.Spring(this, "on", on ? 1f : 0f, 34f, out float vel);
             float hovT = Motion.Tween(this, "hov", hover && Enabled ? 1f : 0f, 130f);
             float pressT = Motion.Tween(this, "press", down && Enabled ? 1f : 0f, 80f);
             float focusT = Motion.Tween(this, "focus", Ring ? 1f : 0f, 130f);
 
-            int top = Hint != null ? S(2) : (Height - S(22)) / 2;
-            var pill = new RectangleF(S(2), top, S(42), S(22));
+            var pill = Pill;
             float rad = pill.Height / 2f;
 
             // Off-track base
@@ -243,10 +323,10 @@ namespace Echoa
             if (Theme.IsLight && t < 0.5f)
                 Theme.Stroke(g, knobR, Color.FromArgb((int)(70 * (1f - t)), 30, 24, 16), kh / 2f, 1f);
 
-            var tr = new Rectangle(S(54), (int)pill.Y - S(1), Math.Max(0, Width - S(54)), S(24));
+            var tr = new Rectangle(0, Hint != null ? 0 : (Height - S(24)) / 2, Math.Max(0, Width - S(64)), S(24));
             Ux.Text(g, Text, Font, tr, Enabled ? ForeColor : Theme.Dim, Ux.L);
             if (Hint != null)
-                Ux.Text(g, Hint, fHint, new Rectangle(S(54), tr.Bottom + S(1), Math.Max(0, Width - S(54)), Math.Max(0, Height - tr.Bottom)), Theme.Dim, HintFlags);
+                Ux.Text(g, Hint, fHint, new Rectangle(0, tr.Bottom, tr.Width, Math.Max(0, Height - tr.Bottom)), Theme.Sub, HintFlags);
         }
         protected override void Dispose(bool disposing) { if (disposing) { Font.Dispose(); fHint.Dispose(); } base.Dispose(disposing); }
     }
@@ -272,11 +352,18 @@ namespace Echoa
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Draw(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Theme.Back(g, this);
+            if (Glaze.On)
+            {
+                var at = new RectangleF(S(1), S(1), Width - S(2), Height - S(2));
+                Glaze.Button(this, "", at, Text, Font, hover, down, Primary, !Enabled);
+                if (Ring && Enabled) Surface.DrawFocusRing(g, at, at.Height / 2, s, 1);
+                return;
+            }
 
             float hovT = Motion.Tween(this, "hov", hover && Enabled ? 1f : 0f, 130f);
             float pressT = Motion.Tween(this, "press", down && Enabled ? 1f : 0f, 80f);
@@ -352,7 +439,7 @@ namespace Echoa
             for (int i = 0; i < Items.Count; i++)
             {
                 int k = i;
-                var it = new ToolStripMenuItem(Items[i].ToString()) { ForeColor = Theme.Text, Checked = i == index, AutoSize = false, Size = new Size(Width - S(8), S(32)) };
+                var it = new ToolStripMenuItem(Items[i].ToString()) { ForeColor = Theme.Text, Checked = i == index, AutoSize = false, Size = new Size(Width - menu.Padding.Horizontal, S(32)) };
                 it.Click += (o, e) => SelectedIndex = k;
                 menu.Items.Add(it);
             }
@@ -378,13 +465,28 @@ namespace Echoa
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Draw(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Theme.Back(g, this);
 
             bool open = DroppedDown;
+            if (Glaze.On)
+            {
+                var at = new RectangleF(S(1), S(1), Width - S(2), Height - S(2));
+                Glaze.Button(this, "", at, null, Font, hover, down, false, !Enabled, open);
+                Ux.Text(g, SelectedItem?.ToString() ?? "", Font, new Rectangle(S(16), 0, Width - S(52), Height), Enabled ? Theme.Text : Theme.Dim, Ux.L);
+                int turn = (int)Math.Round(Glaze.S(this, "open", open ? 1 : 0, 19, .68f) * 18);
+                Glaze.Art("chev" + turn, new RectangleF(Width - S(30), (Height - S(16)) / 2, S(16), S(16)), Enabled ? Theme.Sub : Theme.Dim, (g2, r2) =>
+                {
+                    g2.TranslateTransform(r2.X + r2.Width / 2, r2.Y + r2.Height / 2); g2.RotateTransform(turn * 10);
+                    using (var p = new Pen(Color.White, Math.Max(1.4f, s * 1.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                        g2.DrawLines(p, new[] { new PointF(-4.2f * s, -2.2f * s), new PointF(0, 2.2f * s), new PointF(4.2f * s, -2.2f * s) });
+                });
+                if (Ring && Enabled) Surface.DrawFocusRing(g, at, at.Height / 2, s, 1);
+                return;
+            }
             float hovT = Motion.Tween(this, "hov", (hover || open) && Enabled ? 1f : 0f, 130f);
             float pressT = Motion.Tween(this, "press", down && Enabled ? 1f : 0f, 80f);
             float focusT = Motion.Tween(this, "focus", (open || Ring) && Enabled ? 1f : 0f, 140f);
@@ -433,7 +535,7 @@ namespace Echoa
     {
         float val = 1f;
         bool hover, drag;
-        public float Min = 0.05f;
+        public float Min = 0.05f, Max = 1;
         public event Action<bool> Changed;   // true = finished (mouse up / key)
         public CapSlider(float scale) : base(scale)
         {
@@ -442,12 +544,13 @@ namespace Echoa
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.Selectable, true);
         }
-        public float Value { get => val; set { val = Math.Max(Min, Math.Min(1, value)); Invalidate(); } }
-        RectangleF Track => new RectangleF(S(10), Height / 2f - S(2), Width - S(86), S(4));
+        public float Value { get => val; set { val = Math.Max(Min, Math.Min(Max, value)); Invalidate(); } }
+        public bool Bare;       // only the slider, from edge to edge
+        RectangleF Track => Bare ? new RectangleF(0, Height / 2f - S(2), Width, S(4)) : new RectangleF(0, Height / 2f - S(2), Width - S(44), S(4));
         void SetFromX(int x, bool final)
         {
             var t = Track;
-            Value = (float)Math.Round(Math.Max(0, Math.Min(1, (x - t.X) / t.Width)) * 100) / 100f;
+            Value = (float)Math.Round(Glaze.ValueAt(t, x, Glaze.KnobW(s)) * 100) / 100f;
             Changed?.Invoke(final);
         }
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (!Enabled || e.Button != MouseButtons.Left) return; Focus(); drag = true; Capture = true; SetFromX(e.X, false); }
@@ -477,58 +580,82 @@ namespace Echoa
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            int step = e.Shift ? 10 : 2;
+            int step = e.Shift ? 10 : 5;
             if (e.KeyCode == Keys.Left) { Value = (float)Math.Round(val * 100 - step) / 100f; Changed?.Invoke(true); }
             else if (e.KeyCode == Keys.Right) { Value = (float)Math.Round(val * 100 + step) / 100f; Changed?.Invoke(true); }
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Draw(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Theme.Back(g, this);
+            if (Glaze.On)
+            {
+                Glaze.Slider(this, "", Track, val, drag, hover || Ring, false, !Enabled);
+                if (Ring) Surface.DrawFocusRing(g, RectangleF.Inflate(Track, Bare ? 0 : S(8), S(8)), S(10), s, 1);
+                if (Bare) return;
+                Ux.Text(g, ((int)Math.Round(val * 100)).ToString(), Font, new Rectangle(Width - S(40), 0, S(40), Height), Enabled ? Theme.Text : Theme.Dim, Ux.R);
+                return;
+            }
             float hovT = Motion.Spring(this, "hov", (hover || drag) && Enabled ? 1f : 0f, 34f);
             float pressT = Motion.Tween(this, "press", drag && Enabled ? 1f : 0f, 80f);
             Surface.DrawVolumeSlider(g, Track, val, Enabled, hovT, pressT, 0f, s, Ring);
-            string txt = val >= 0.995f ? "No limit" : ((int)Math.Round(val * 100)) + "%";
-            Ux.Text(g, txt, Font, new Rectangle(Width - S(70), 0, S(70), Height), Enabled ? Theme.Text : Theme.Dim, Ux.R);
+            if (Bare) return;
+            Ux.Text(g, ((int)Math.Round(val * 100)).ToString(), Font, new Rectangle(Width - S(70), 0, S(70), Height), Enabled ? Theme.Text : Theme.Dim, Ux.R);
         }
     }
 
     // Elevated list of rows with one action each (remembered volumes, hidden apps) and auto-fading overlay scrollbar.
-    class ItemList : EchoaControl
+    // the headphones' battery on the Outputs page
+    sealed class BatteryView : EchoaControl
     {
-        public class Item { public string Title, Sub, Value, Action; public Bitmap Icon; public Action Click; }
+        int pct; bool charging;
+        public BatteryView(float scale) : base(scale) { Font = Theme.Ui(9f); Height = S(20); TabStop = false; }
+        public void Set(int percent, bool isCharging) { pct = Math.Max(0, Math.Min(100, percent)); charging = isCharging; Width = S(27) + (charging ? S(9) : 0) + Ux.TextW(pct + "%", Font); Invalidate(); }
+        protected override void Draw(PaintEventArgs e) { Theme.Back(e.Graphics, this); BatteryArt.Draw(e.Graphics, ClientRectangle, pct, charging, Font, s); }
+    }
+
+    class ItemList : EchoaControl, IKeepsPlace
+    {
+        public class Item { public string Title, Sub, Value, Action, Exe; public Bitmap Icon; public Action Click; }
         List<Item> items = new List<Item>();
         int hover = -1, downRow = -1;
         bool hoverAction;
         readonly SmoothScroller sc;
+        public int Down { get => sc.Value; set => sc.Go(value); }
         int scroll => sc.Value;
         public string Empty = "Nothing here";
-        readonly Font fBody, fSmall;
-        int RowH => S(44);
+        readonly Font fBody, fSmall, fLetter;
+        int RowH => S(46);
+        int focus = -1;
+        public ToolTip Tip;        // the exe behind the name
+        string tipText;
+        void SetTip(string t) { if (t == tipText) return; tipText = t; Tip?.SetToolTip(this, t); }
 
         public ItemList(float scale) : base(scale)
         {
             fBody = Theme.Ui(10f);
             fSmall = Theme.Ui(9f);
+            fLetter = Theme.UiSemi(9f);
+            SetStyle(ControlStyles.Selectable, true);
             sc = new SmoothScroller(this, () => MaxScroll);
         }
 
-        public void SetItems(List<Item> list) { items = list; sc.Fit(); Invalidate(); }
+        public void SetItems(List<Item> list) { items = list; if (focus >= list.Count) focus = list.Count - 1; sc.Fit(); Invalidate(); }
         int MaxScroll => Math.Max(0, items.Count * RowH - Height);
 
         Rectangle RowRect(int i) => new Rectangle(0, i * RowH - scroll, Width - S(8), RowH - S(4));
         Rectangle ActionRect(int i)
         {
             var r = RowRect(i);
-            int w = TextRenderer.MeasureText(items[i].Action ?? "", fSmall).Width + S(24);
+            int w = Ux.TextW(items[i].Action, fSmall) + S(32);
             return new Rectangle(r.Right - S(8) - w, r.Y + (r.Height - S(28)) / 2, w, S(28));
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Draw(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -540,22 +667,28 @@ namespace Echoa
                 Ux.Text(g, Empty, fSmall, new Rectangle(S(14), 0, Width - S(22), RowH - S(4)), Theme.Dim, Ux.L);
                 return;
             }
+            using (sc.Glide())
             for (int i = 0; i < items.Count; i++)
             {
                 var r = RowRect(i);
-                if (r.Bottom < 0 || r.Top > Height) continue;
+                if (sc.Hides(r)) continue;
                 var it = items[i];
                 float rowHov = Motion.Tween(this, "rh" + i, i == hover ? 1f : 0f, 130f);
                 Color rowFill = Theme.Mix(Theme.CardSoft, Theme.Card, rowHov);
-                Surface.DrawCard(g, r, rowFill, S(8), s, 0.75f + 0.25f * rowHov);
+                if (Glaze.On) Glaze.Row(this, i.ToString(), r, i == hover && !hoverAction, false, false);
+                else Surface.DrawCard(g, r, rowFill, S(8), s, 0.75f + 0.25f * rowHov);
 
+                bool held = Ring && i == focus, shown = i == hover || held;
+                if (held) Surface.DrawFocusRing(g, Rectangle.Inflate(r, -S(2), -S(2)), S(13), s, 1f);
                 int x = r.X + S(14);
-                if (it.Icon != null) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(it.Icon, new Rectangle(x, r.Y + (r.Height - S(20)) / 2, S(20), S(20))); x += S(30); }
+                if (it.Icon == null) { LetterTile(g, it.Title, new Rectangle(x, r.Y + (r.Height - S(22)) / 2, S(22), S(22))); x += S(34); }
+                else if (Glaze.On) { Glaze.Image(it.Icon, new Rectangle(x, r.Y + (r.Height - S(22)) / 2, S(22), S(22)), 0); x += S(34); }
+                else { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(it.Icon, new Rectangle(x, r.Y + (r.Height - S(22)) / 2, S(22), S(22))); x += S(34); }
                 var ar = ActionRect(i);
                 int right = ar.X - S(10);
                 if (it.Value != null)
                 {
-                    int vw = TextRenderer.MeasureText(it.Value, fBody).Width;
+                    int vw = Ux.TextW(it.Value, fBody) + S(8);
                     Ux.Text(g, it.Value, fBody, new Rectangle(right - vw, r.Y, vw, r.Height), Theme.Sub, Ux.R);
                     right -= vw + S(14);
                 }
@@ -565,9 +698,11 @@ namespace Echoa
                     Ux.Text(g, it.Sub, fSmall, new Rectangle(x, r.Y + r.Height / 2 - S(1), Math.Max(0, right - x), r.Height / 2 - S(4)), Theme.Dim, Ux.L);
                 }
                 else Ux.Text(g, it.Title, fBody, new Rectangle(x, r.Y, Math.Max(0, right - x), r.Height), Theme.Text, Ux.L);
-                if (it.Action != null)
+                float seen = it.Action == null ? 0 : Glaze.On ? Glaze.S(this, "as" + i, shown ? 1 : 0, 26, 1, 0) : shown ? 1 : 0;
+                if (seen > .01f)
                 {
                     bool h = i == hover && hoverAction;
+                    if (Glaze.On) using (Glaze.At(0, 0, Motion.Clamp01(seen))) { Glaze.Button(this, "a" + i, ar, it.Action, fSmall, h, h && downRow == i); continue; }
                     float ah = Motion.Tween(this, "ah" + i, h ? 1f : 0f, 120f);
                     float ap = Motion.Tween(this, "ap" + i, h && downRow == i ? 1f : 0f, 80f);
                     var btnR = new RectangleF(ar.X, ar.Y + ap * s, ar.Width, ar.Height);
@@ -575,10 +710,38 @@ namespace Echoa
                     Ux.Text(g, it.Action, fSmall, new Rectangle(ar.X, (int)Math.Round(btnR.Y), ar.Width, ar.Height), Theme.Mix(Theme.Sub, Theme.Text, ah), Ux.C);
                 }
             }
-            Surface.DrawScrollbar(g, Width - S(4), S(2), Height - S(4), items.Count * RowH, Height, scroll, sc.Alpha, s);
+            Surface.DrawScrollbar(g, Width - S(4), S(2), Height - S(4), items.Count * RowH, Height, sc.Seen, sc.Alpha, s);
         }
 
         int HitRow(Point p) { for (int i = 0; i < items.Count; i++) if (RowRect(i).Contains(p)) return i; return -1; }
+
+        // an app without an icon gets its first letter, always in the same colour
+        static readonly Color[] Tiles = { Color.FromArgb(84, 118, 214), Color.FromArgb(200, 108, 78), Color.FromArgb(62, 138, 196), Color.FromArgb(116, 76, 150), Color.FromArgb(118, 126, 142), Color.FromArgb(58, 140, 112), Color.FromArgb(176, 82, 118) };
+        void LetterTile(Graphics g, string name, Rectangle r)
+        {
+            int sum = 0; foreach (char c in name ?? "") sum = (sum * 31 + c) & 0xFFFF;
+            Theme.Fill(g, r, Tiles[sum % Tiles.Length], S(6));
+            if (!string.IsNullOrEmpty(name)) Ux.Text(g, System.Globalization.StringInfo.GetNextTextElement(name).ToUpper(), fLetter, r, Color.White, Ux.C);
+        }
+
+        protected override bool IsInputKey(Keys k) => k == Keys.Up || k == Keys.Down || base.IsInputKey(k);
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (items.Count == 0) return;
+            if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
+            {
+                focus = Math.Max(0, Math.Min(items.Count - 1, focus + (e.KeyCode == Keys.Down ? 1 : -1)));
+                int y = focus * RowH;
+                if (y < sc.Value) sc.Go(y); else if (y + RowH > sc.Value + Height) sc.Go(y + RowH - Height);
+            }
+            else if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space || e.KeyCode == Keys.Delete) && focus >= 0) items[focus].Click?.Invoke();
+            else return;
+            e.Handled = true;
+            Invalidate();
+        }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); if (focus < 0 && items.Count > 0) focus = 0; Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); sc.NotifyPointer(true); }
         protected override void OnMouseMove(MouseEventArgs e)
@@ -634,11 +797,15 @@ namespace Echoa
             return new Rectangle(S(4) + i * w, S(4), w, Height - S(8));
         }
         int Hit(Point p) { for (int i = 0; i < Items.Length; i++) if (Cell(i).Contains(p)) return i; return -1; }
+        // the pill can be held and dragged: it goes along with the mouse and lands on the part under it
+        int hand;
+        int Along(int x) => Hit(new Point(Math.Max(Cell(0).X, Math.Min(Cell(Items.Length - 1).Right - 1, x)), Height / 2));
         public void Pick(int i) { if (i < 0 || i >= Items.Length) return; bool changed = i != index; Index = i; if (changed) Picked?.Invoke(i); }
-        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int h = Hit(e.Location); if (h != hover) { hover = h; Invalidate(); } }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = down = -1; Invalidate(); }
-        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { down = Hit(e.Location); Invalidate(); } }
-        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); down = -1; Focus(); if (e.Button == MouseButtons.Left) Pick(Hit(e.Location)); else Invalidate(); }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int h = Hit(e.Location); if (down >= 0 && hand != e.X) { hand = e.X; Invalidate(); } if (h != hover) { hover = h; Invalidate(); } }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = -1; if (!Capture) down = -1; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { down = Hit(e.Location); hand = e.X; Invalidate(); } }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); bool held = down >= 0; down = -1; Focus(); if (e.Button == MouseButtons.Left && held) { Pick(Along(e.X)); Invalidate(); } else Invalidate(); }
+        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture && down >= 0 && MouseButtons == MouseButtons.None) { down = -1; Invalidate(); } }
         protected override bool IsInputKey(Keys k) => k == Keys.Left || k == Keys.Right || base.IsInputKey(k);
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -648,11 +815,19 @@ namespace Echoa
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Draw(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Theme.Back(g, this);
+            if (Glaze.On)
+            {
+                var cells = new RectangleF[Items.Length];
+                for (int i = 0; i < cells.Length; i++) cells[i] = Cell(i);
+                Glaze.Segments(this, cells, Items, index, hover, down >= 0 ? (float?)hand : null, Font);
+                if (Ring) Surface.DrawFocusRing(g, new RectangleF(S(1), S(1), Width - S(2), Height - S(2)), Height, s, 1);
+                return;
+            }
 
             float focusT = Motion.Tween(this, "focus", Ring ? 1f : 0f, 130f);
             float inset = Math.Max(1.5f, 1.5f * s);
@@ -699,8 +874,8 @@ namespace Echoa
     // under the chosen one. Click a preview or use Left and Right.
     class ThemePicker : EchoaControl
     {
-        public static readonly ThemeMode[] Modes = { ThemeMode.Oled, ThemeMode.Dark, ThemeMode.Light };
-        static readonly string[] Names = { "OLED", "Dark", "Light" };
+        public static readonly ThemeMode[] Modes = { ThemeMode.Oled, ThemeMode.Dark };
+        static readonly string[] Names = { "OLED", "Dark" };
         ThemeMode mode = Theme.Mode;
         int hover = -1, down = -1;
         public event Action<ThemeMode> Picked;
@@ -715,11 +890,11 @@ namespace Echoa
         int Index => Array.IndexOf(Modes, mode);
         public Rectangle CardRect(int i)
         {
-            int gap = S(12), each = (Width - gap * 2) / 3;
-            int x = i * (each + gap), w = i == 2 ? Width - x : each;
+            int n = Modes.Length, gap = S(12), each = (Width - gap * (n - 1)) / n;
+            int x = i * (each + gap), w = i == n - 1 ? Width - x : each;
             return new Rectangle(x, 0, w, Height);
         }
-        int Hit(Point p) { for (int i = 0; i < 3; i++) if (CardRect(i).Contains(p)) return i; return -1; }
+        int Hit(Point p) { for (int i = 0; i < Modes.Length; i++) if (CardRect(i).Contains(p)) return i; return -1; }
         public void Pick(int i)
         {
             if (i < 0 || i >= Modes.Length || Modes[i] == mode) { Invalidate(); return; }
@@ -740,13 +915,34 @@ namespace Echoa
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Draw(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Theme.Back(g, this);
             float focusT = Motion.Tween(this, "focus", Ring ? 1f : 0f, 130f);
-            for (int i = 0; i < 3; i++)
+            if (Glaze.On)
+            {
+                for (int i = 0; i < Modes.Length; i++)
+                {
+                    int n = i; bool sel = Modes[i] == mode;
+                    var at = RectangleF.Inflate(CardRect(i), -S(2), -S(2));
+                    float on = Glaze.S(this, "s" + i, sel ? 1 : 0, 18, 1), hv = Glaze.S(this, "h" + i, i == hover ? 1 : 0, 19, .6f, 0), pr = Glaze.S(this, "p" + i, i == down ? 1 : 0, 30, .4f, 0), low = S(24);
+                    at.Height -= low;
+                    using (Glaze.Zoomed(at, (1 + .015f * hv) * (1 - .05f * pr)))
+                    {
+                        Glaze.Control(at, S(14));
+                        if (on > .01f) Glaze.Line(at, Color.FromArgb((int)(255 * Math.Min(1, on)), Theme.Accent), S(14), Math.Max(1.5f, 1.8f * s));
+                        if (sel && focusT > .01f) Surface.DrawFocusRing(g, RectangleF.Inflate(at, S(2), S(2)), S(16), s, focusT);
+                        var mini = new RectangleF(at.X + S(7), at.Y + S(7), at.Width - S(14), at.Height - S(14));
+                        if (mini.Width > 8 && mini.Height > 8) Glaze.Painted("mini" + i + Theme.Hex(Theme.Accent), mini, (g2, r2) => MiniWindow(g2, r2, Palette.For(Modes[n])));
+                        Ux.Text(g, Names[i], Font, new Rectangle((int)at.X, (int)at.Bottom + S(2), (int)at.Width, (int)low), sel || i == hover ? Theme.Text : Theme.Sub, Ux.C);
+                    }
+                    if (i == hover) Glaze.Hot(at, S(14), i == down);
+                }
+                return;
+            }
+            for (int i = 0; i < Modes.Length; i++)
             {
                 var cr = CardRect(i);
                 bool sel = Modes[i] == mode;
@@ -810,7 +1006,7 @@ namespace Echoa
         int Count => Theme.Presets.Length + 1;
         public SwatchRow(float scale) : base(scale)
         {
-            Height = S(36);
+            Size = new Size(S(34) * Count, S(36));
             Cursor = Cursors.Hand;
             fIcon = Theme.IconOf(10f);
         }
@@ -821,7 +1017,7 @@ namespace Echoa
         Rectangle Cell(int i) => new Rectangle(Width - CellW * Count + Math.Max(0, CellW / 2 - S(16)) + i * CellW, 0, CellW, S(36));
         int CustomIndex => Theme.Presets.Length;
         bool IsPreset => Array.Exists(Theme.Presets, p => p.ToArgb() == Value.ToArgb());
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Draw(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -845,8 +1041,10 @@ namespace Echoa
                     float outerR = (13.6f + 1.8f * ringAppear - 0.5f * pressT) * s * k;
                     Color ringCol = Theme.Mix(Theme.Border, Theme.Text, selT);
                     int ringA = (int)Math.Round(255 * Motion.Clamp01(ringAppear));
+                    if (Glaze.On) Glaze.Line(new RectangleF(center.X - outerR, center.Y - outerR, outerR * 2, outerR * 2), Color.FromArgb(ringA, ringCol), outerR, 1.6f * s * k);
+                    else
                     Theme.Disc(g, center, outerR, Color.FromArgb(ringA, ringCol));
-                    Theme.Disc(g, center, Math.Max(1f, outerR - 1.8f * s * k), BackColor);
+                    if (!Glaze.On) Theme.Disc(g, center, Math.Max(1f, outerR - 1.8f * s * k), BackColor);
                 }
 
                 float swatchR = (10.8f + 1.2f * hovT - 0.8f * pressT) * s * k;
@@ -892,7 +1090,7 @@ namespace Echoa
     sealed class SmoothScroller : IDisposable
     {
         readonly Control owner;
-        readonly Timer timer = new Timer { Interval = 10 };
+        readonly FrameTimer timer = new FrameTimer();
         readonly Stopwatch clock = new Stopwatch();
         readonly Func<int> max;
         long lastTicks;
@@ -910,12 +1108,26 @@ namespace Echoa
 
         public int Value => (int)Math.Round(pos);
 
+        // On the stage it is where it's going at once, for the mouse; what is seen flows there.
+        float seen, off;
+        public int Seen => Glaze.On ? (int)Math.Round(seen) : Value;
+        public Glaze.Place Glide()
+        {
+            if (!Glaze.On) return default;
+            seen = Glaze.S(this, "y", pos, 15, 1);
+            off = pos - seen;
+            Glaze.Fade(owner.Height, seen, max() - seen);
+            return Glaze.At(0, off);
+        }
+        public bool Hides(Rectangle r) { float o = Glaze.On ? off : 0; return r.Bottom + o < 0 || r.Top + o > owner.Height; }
+
         public float Alpha
         {
             get
             {
                 if (max() <= 0) return 0f;
                 bool awake = pointerInside || timer.Enabled || (clock.IsRunning && clock.ElapsedMilliseconds < activeUntilMs);
+                if (Glaze.On) return Glaze.S(this, "a", Math.Abs(off) > 1 ? .92f : 0, 14, 1);
                 if (!Motion.Enabled) return pointerInside ? 0.85f : 0.35f;
                 return Motion.Tween(owner, "scAlpha", awake ? 0.92f : 0.18f, awake ? 120f : 320f);
             }
@@ -933,13 +1145,15 @@ namespace Echoa
         public void Wheel(int delta, float pixelsPerNotch)
         {
             target = Clamp(target - delta * pixelsPerNotch / 120f);
-            if (!Motion.Enabled || owner == null || !owner.Visible)
+            if (!Motion.Enabled || owner == null || !owner.Visible || GlassHost.Shows(owner))
             {
                 StopTimer();
                 if (Math.Abs(pos - target) > 0.01f)
                 {
                     pos = target;
                     owner?.Invalidate();
+                    GlassHost.Wake(owner);
+                    PointAgain();
                 }
                 return;
             }
@@ -951,6 +1165,23 @@ namespace Echoa
                 lastTicks = clock.ElapsedTicks;
                 timer.Start();
             }
+            owner.Invalidate();
+        }
+
+        // the rows went on under a mouse that stands still: what it is on now is lit, not what it was on
+        void PointAgain()
+        {
+            if (owner == null || !owner.IsHandleCreated) return;
+            var p = owner.PointToClient(Cursor.Position);
+            if (owner.ClientRectangle.Contains(p)) Native.PostMessage(owner.Handle, 0x200, IntPtr.Zero, (IntPtr)(p.Y << 16 | p.X));
+        }
+
+        /// <summary>Straight to a place, without a glide.</summary>
+        public void Go(int to)
+        {
+            StopTimer();
+            pos = target = Clamp(to);
+            Glaze.StartFrom(this, "y", pos);
             owner.Invalidate();
         }
 

@@ -10,6 +10,7 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
     <DebugType>none</DebugType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>$(NoWarn);CS0067;CS0169;CS0414;CS0649</NoWarn>
   </PropertyGroup>
   <PropertyGroup Condition="'$(OS)' != 'Windows_NT' And Exists('/usr/lib/mono/4.8-api')">
@@ -23,6 +24,8 @@
     <Reference Include="System.Drawing" />
     <EmbeddedResource Include="..\src\fonts\Lexend-Medium.ttf" LogicalName="fonts.Lexend-Medium.ttf" />
     <EmbeddedResource Include="..\src\fonts\Lexend-Bold.ttf" LogicalName="fonts.Lexend-Bold.ttf" />
+    <EmbeddedResource Include="..\src\fonts\NotoSansArabic-Medium.ttf" LogicalName="fonts.NotoSansArabic-Medium.ttf" />
+    <EmbeddedResource Include="..\src\fonts\NotoSansArabic-Bold.ttf" LogicalName="fonts.NotoSansArabic-Bold.ttf" />
     <!-- peaks from SongRec's reference code for the synthetic audio in ShazamTests.Synth -->
     <EmbeddedResource Include="shazam-ref-peaks.txt" LogicalName="shazam-ref-peaks.txt" />
   </ItemGroup>

@@ -38,6 +38,13 @@ namespace Echoa
             ['\uE8D6'] = "M9 18 V5.5 L19.5 3.5 V16 O6.75 18 2.25 O17.25 16 2.25",                                           // Music
             ['\uE70E'] = "M6 15 L12 9 L18 15",                                                                              // Chevron up
             ['\uE70D'] = "M6 9 L12 15 L18 9",                                                                               // Chevron down
+            ['\uE76C'] = "M9.5 6 L15.5 12 L9.5 18",                                                                         // Chevron right
+            ['\uE72B'] = "M19.5 12 H4.8 M11 5.6 L4.6 12 L11 18.4",                                                          // Back
+            ['\uE72A'] = "M4.5 12 H19.2 M13 5.6 L19.4 12 L13 18.4",                                                         // Forward
+            ['\uE921'] = "M5 12 H19",                                                                                      // Minimize
+            ['\uE922'] = "M8 5.2 H16 Q18.8 5.2 18.8 8 V16 Q18.8 18.8 16 18.8 H8 Q5.2 18.8 5.2 16 V8 Q5.2 5.2 8 5.2 Z",       // Maximize
+            ['\uE923'] = "M7 8.6 H13.4 Q15.4 8.6 15.4 10.6 V17 Q15.4 19 13.4 19 H7 Q5 19 5 17 V10.6 Q5 8.6 7 8.6 Z M9 5 H16 Q19 5 19 8 V15", // Restore
+            ['\uE8BB'] = "M5.8 5.8 L18.2 18.2 M18.2 5.8 L5.8 18.2",                                                         // Close
             ['\uE710'] = "M12 5 V19 M5 12 H19",                                                                             // Add
         };
 
@@ -51,6 +58,12 @@ namespace Echoa
         public static void Draw(Graphics g, string glyph, RectangleF box, Color color, float size, float weight, float least)
         {
             if (!Has(glyph) || size < 4) return;
+            if (Glaze.On)
+            {
+                float n = (float)Math.Ceiling(size) + 4;      // room for the ends of the lines
+                Glaze.Art("i" + glyph + size + "|" + weight, new RectangleF((float)Math.Round(box.X + (box.Width - n) / 2), (float)Math.Round(box.Y + (box.Height - n) / 2), n, n), color, (g2, r2) => Draw(g2, glyph, r2, Color.White, size, weight, least));
+                return;
+            }
             var (stroke, fill) = Get(glyph[0]);
             var keepS = g.SmoothingMode; var keepP = g.PixelOffsetMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -75,6 +88,13 @@ namespace Echoa
         // a pixel off inside a round button the way a font's + or a stroked path can
         public static void PlusMinus(Graphics g, PointF centre, float arm, float weight, Color color, bool plus)
         {
+            if (Glaze.On)
+            {
+                float wide = Math.Max(1, (float)Math.Round(weight)), half = (float)Math.Round(arm);
+                Glaze.Fill(new RectangleF(centre.X - half, centre.Y - wide / 2, half * 2, wide), color, wide / 2);
+                if (plus) Glaze.Fill(new RectangleF(centre.X - wide / 2, centre.Y - half, wide, half * 2), color, wide / 2);
+                return;
+            }
             var keepS = g.SmoothingMode; var keepP = g.PixelOffsetMode;
             g.SmoothingMode = SmoothingMode.None; g.PixelOffsetMode = PixelOffsetMode.Half;
             try
@@ -95,6 +115,15 @@ namespace Echoa
         public static void Glyph(Graphics g, string glyph, Font f, Rectangle r, Color color, TextFormatFlags flags = Ux.C)
         {
             if (Has(glyph)) { Draw(g, glyph, r, color, EmPixels(g, f)); return; }
+            if (Glaze.On)
+            {
+                Glaze.Art("f" + glyph + f.SizeInPoints, r, color, (g2, r2) =>
+                {
+                    g2.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                    using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) g2.DrawString(glyph, f, Brushes.White, r2, sf);
+                });
+                return;
+            }
             TextRenderer.DrawText(g, glyph, f, r, color, flags);
         }
 

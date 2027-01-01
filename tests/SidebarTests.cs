@@ -102,7 +102,7 @@ namespace Echoa
             var w = Window(h, "Inputs", null);
             try
             {
-                int open = w.NavWidthForTest, x0 = w.PageBoundsForTest(0).X;
+                int open = w.NavWidthForTest, x0 = w.PageBoundsForTest(1).X;
                 w.ToggleSidebarForTest();
                 Check(h.S.SidebarCollapsed && h.Saves > 0, "folded state saved");
                 Check(w.SidebarAnimating, "slides");
@@ -110,7 +110,7 @@ namespace Echoa
                 w.StepSidebarForTest();
                 int mid = w.NavWidthForTest;
                 Check(mid < open && mid > 0, "moving: " + mid);
-                Check(w.PageBoundsForTest(0).X < x0, "the page moves with it");
+                Check(w.PageBoundsForTest(1).X < x0, "the page moves with it");
                 System.Threading.Thread.Sleep(120);
                 w.StepSidebarForTest();
                 Check(!w.SidebarAnimating && w.NavWidthForTest < mid, "finished");
@@ -119,7 +119,7 @@ namespace Echoa
                 w.ToggleSidebarForTest();
                 System.Threading.Thread.Sleep(200);
                 w.StepSidebarForTest();
-                Check(!h.S.SidebarCollapsed && w.NavWidthForTest == open && w.PageBoundsForTest(0).X == x0, "opens back to where it was");
+                Check(!h.S.SidebarCollapsed && w.NavWidthForTest == open && w.PageBoundsForTest(1).X == x0, "opens back to where it was");
             }
             finally { w.Dispose(); }
         }

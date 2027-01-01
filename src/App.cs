@@ -54,6 +54,7 @@ namespace Echoa
 #pragma warning restore CS0649
         public static string Path => System.IO.Path.Combine(DirOverride ?? Settings.Dir, "crash.log");
         static readonly object gate = new object();
+        public static void Safe(Action a) { try { a(); } catch (Exception ex) { Crash(ex); } }
         public static void Note(string message) { if (!string.IsNullOrEmpty(message)) Crash(new Exception(message)); }
         public static void Crash(Exception ex)
         {
@@ -89,7 +90,7 @@ namespace Echoa
         DateTime micTestUntil;
         readonly ContextMenuStrip menu;
         MainWindow main;
-        int trayPct = -1;
+        int trayPct = -1, trayPx;
         bool trayMuted, trayEmpty;
         string trayTip;
         bool firstSnapshot = true;
@@ -101,13 +102,14 @@ namespace Echoa
             if (S.FirstRun) Settings.StartWithWindows = true;
             Theme.SetMode(Theme.ParseMode(S.Theme));
             if (Theme.TryHex(S.Accent, out var accent)) Theme.SetAccent(accent);
+            S.ToGlass();
             Motion.SetSmoothUi(S.SmoothUi);
             Theme.Zoom = S.Zoom / 100f;
             try { AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { AppIcon = SystemIcons.Application; }
 
             panel = new EchoaPanel(this);
             panel.VisibleChanged += (o, e) => Safe(PanelVisibility);
-            menu = Menus.Make(Theme.Ui(9.5f));
+            menu = Menus.Make(MenuFont(Dpi.OfSystem));
             menu.Closed += (o, e) => ReleasePanel();
 
             engine = new Engine(this, ui) { IconPx = panel.IconPx };
@@ -122,20 +124,31 @@ namespace Echoa
             mediaTimer.Tick += (o, e) => media.Refresh();
             micTimer = new System.Windows.Forms.Timer { Interval = 33 };
             micTimer.Tick += (o, e) => Safe(MicTimerTick);
-            shazamMsgTimer = new System.Windows.Forms.Timer { Interval = 4000 };
+            shazamMsgTimer = new System.Windows.Forms.Timer { Interval = 10000 };
             shazamMsgTimer.Tick += (o, e) => Safe(() =>
             {
                 shazamMsgTimer.Stop();
                 if (ShazamPhase == ShazamPhase.Message) { ShazamPhase = ShazamPhase.Idle; panel.ModelChanged(); }
+                else panel.FoldSongCard();
             });
 
             tray = new TrayIcon { WheelEnabled = S.ScrollTray };
             tray.Activated += kb => Safe(() => ToggleFlyout(kb));
             tray.MenuRequested += pt => Safe(() => ShowTrayMenu(pt));
             tray.Wheel += n => Safe(() => TrayWheel(n));
+            tray.MiddleClick += () => Safe(() =>
+            {
+                var d = Default;
+                if (!S.MiddleMute || d == null) return;
+                DeviceMute(d.Id, !d.Muted);
+                panel.ValuesChanged();
+            });
             tray.OtherMessage = m =>
             {
-                if (m.Msg == Native.WM_SHOWSIP) Safe(() => OpenMain(null, null));
+                if (m.Msg == 0x7E /* WM_DISPLAYCHANGE */ || m.Msg == Dpi.WM_DPICHANGED) Safe(() => UpdateTray());
+                if (StageHub.MeansAfresh(m)) Safe(StageHub.AfreshAll);
+                if (m.Msg == SongKey.WM_HOTKEY && (int)m.WParam == SongKey.Id) Safe(SongKeyPressed);
+                else if (m.Msg == Native.WM_SHOWSIP) Safe(() => OpenMain(null, null));
                 else if (Native.WM_MBTHEME != 0 && m.Msg == Native.WM_MBTHEME) Safe(TakeOutsideTheme);
                 else if (m.Msg == Native.WM_EXITECHOA)
                 {
@@ -147,14 +160,19 @@ namespace Echoa
             };
             UpdateTray(true);
             tray.Show();
+            if (S.SongKey.Length > 0 && !SongKey.Register(tray.Handle, S.SongKey)) Log.Crash(new InvalidOperationException("song shortcut " + S.SongKey + " is taken by another program"));
             TrayPromote.Start();
+            Glass.FollowWindows(a => ui.Post(_ => Safe(a), null));
+            StageHub.Begin();      // off this thread: the glass is ready before the first click, and never holds up the start
+            try { Microsoft.Win32.SystemEvents.SessionSwitch += (o, e) => { if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionUnlock || e.Reason == Microsoft.Win32.SessionSwitchReason.ConsoleConnect) ui.Post(_ => Safe(StageHub.AfreshAll), null); }; } catch (Exception ex) { Log.Crash(ex); }
 
+            engine.Levels = l => { levels = l; panel.LevelTick(); };
             engine.Start();
             StartBattery();
             if (S.FirstRun)
             {
                 S.Save();
-                tray.Balloon("Echoa is running", "Click the ring for your devices and apps. Scroll over it to change the volume.");
+                ui.Post(_ => Safe(() => { panel.FirstHint = "Scroll over the ring to change the volume"; ToggleFlyout(false); }), null);
             }
             if (S.SaveBlocked) tray.Balloon("Echoa couldn't read its settings", "Your settings file wasn't changed. Restart Echoa to load it again.");
         }
@@ -197,9 +215,7 @@ namespace Echoa
         void ApplyNames(Snapshot s)
         {
             Func<string, string> rename = id => S.Devices.TryGetValue(id, out var p) ? p.Rename : "";
-            Names.Apply(s.Devices, rename);
-            Names.Apply(s.Inputs, rename);
-            s.Devices.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase));
+            Names.Apply(s.Devices, s.Inputs, rename);   // the outputs stay in Windows' own order
             s.Inputs.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase));
         }
 
@@ -224,12 +240,7 @@ namespace Echoa
 
         void ApplyBattery(Snapshot s)
         {
-            foreach (var d in s.Devices)
-            {
-                var j = battery == null ? null : JuiceBattery.Match(battery.Current, d);
-                d.Battery = j == null ? -1 : j.Percent;
-                d.BatteryCharging = j != null && j.Charging;
-            }
+            JuiceBattery.Assign(battery?.Current, s.Devices);
         }
 
         void BatteryChanged()
@@ -254,6 +265,10 @@ namespace Echoa
                 string label = Label(d);
                 if (p.Label != label) { p.Label = label; dirty = true; }
             }
+            // the names of the apps on the Apps page, kept for when they aren't running
+            foreach (var a in s.Devices.SelectMany(d => d.Apps))
+                if (!a.System && (S.AppVolumes.ContainsKey(a.Exe) || S.HiddenApps.ContainsKey(a.Exe) || S.Pinned.Contains(a.Exe, StringComparer.OrdinalIgnoreCase))
+                    && !(S.AppNames.TryGetValue(a.Exe, out var was) && was == a.Name)) { S.AppNames[a.Exe] = a.Name; dirty = true; }
             if (dirty && !firstSnapshot) SaveSoon();
             else if (dirty) S.Save();
             firstSnapshot = false;
@@ -385,9 +400,27 @@ namespace Echoa
             panel.ValuesChanged();
         }
 
+        // ---- the live part in the app sliders, and dragging an app to an output
+        Dictionary<string, float> levels = new Dictionary<string, float>();
+        public float AppLevel(string key) => levels.TryGetValue(key, out float v) ? v : 0f;
+        public bool CanMoveApps => engine.Out.Supported;
+        public void MoveApp(string key, string deviceId) => engine.SetAppOutput(key, deviceId);
+
         public void PlayTest(string id) => engine.PlayTest(id);
 
         public void MediaCommand(int c) => media.Command(c);
+
+        // an output that isn't connected: everything Echoa kept about it
+        public void ForgetDevice(string id)
+        {
+            if (Snap.Devices.Any(d => d.Id == id)) return;
+            foreach (var kv in S.Devices.Where(x => x.Value.Fallback == id).ToList()) { kv.Value.Fallback = ""; PushDevice(kv.Key, kv.Value); }
+            S.Devices.Remove(id);
+            PushDevice(id, new DevPrefs());
+            engine.DeviceMemory.TryRemove(id, out _);
+            SaveSoon();
+            panel.ModelChanged();
+        }
 
         public void ForgetAppVolume(string exe)
         {
@@ -449,11 +482,32 @@ namespace Echoa
 
         public void SetAccent(Color c)
         {
-            Theme.SetAccent(c);
-            S.Accent = c.ToArgb() == Theme.DefaultAccent.ToArgb() ? "" : Theme.Hex(c);
+            var accentBefore = Theme.AccentText;
+            LookCover.Behind(main, () =>
+            {
+                Theme.SetAccent(c);
+                S.Accent = c.ToArgb() == Theme.DefaultAccent.ToArgb() ? "" : Theme.Hex(c);
+                SaveSoon();
+                UpdateTray(true);
+                panel.Invalidate();
+                main?.ApplyTheme(Theme.P, accentBefore);
+            });
+        }
+
+        // a glass setting changed: on, off and other colours come in behind a picture of the old look, the rest shows at once
+        public void GlassChanged()
+        {
+            var accentBefore = Theme.AccentText;
+            void Do()
+            {
+                if (!S.ToGlass()) return;
+                UpdateTray(true);
+                panel.ApplyTheme();
+                main?.ApplyTheme(Theme.P, accentBefore);
+            }
+            if (S.LiquidGlass != Glass.Active || S.GlassAccent != Glass.KeepAccent) LookCover.Behind(main, Do); else Do();
             SaveSoon();
-            UpdateTray(true);
-            panel.Invalidate();
+            main?.SyncSettings();
         }
 
         // the Size picker: the flyout redraws at the new size; the main window is built again at the same place and page
@@ -465,11 +519,20 @@ namespace Echoa
             Theme.Zoom = percent / 100f;
             SaveSoon();
             panel.Rescale();
-            if (main != null && !main.IsDisposed)
-            {
-                main.Close();
-                OpenMain("Settings", null);
-            }
+            if (main != null && !main.IsDisposed) main.Rescale();
+        }
+
+        // the main window went to a screen with another scale: built again for it, like a new Size, at the same page
+        public void MainMovedTo(int dpi, Rectangle bounds)
+        {
+            if (main == null || main.IsDisposed) return;
+            string page = main.PageName, dev = main.DeviceShown;
+            var way = main.TakeWay();
+            bool max = main.WindowState == FormWindowState.Maximized;
+            main.Close();
+            MainBounds = max ? new Rectangle(bounds.Location, new Size(-bounds.Width, -bounds.Height)) : bounds;
+            OpenMain(page, dev, dpi);
+            main?.GiveWay(way);
         }
 
         // Minibar's "Apply theme to all apps" wrote theme= and accent= into settings.ini and broadcast Minibar.Theme.v1
@@ -480,10 +543,12 @@ namespace Echoa
             var f = Settings.LoadFile(Settings.FilePath, out var error, 4, 100);
             if (error != null) { Log.Crash(error); return; }
             OutsideTheme(f, out var mode, out var accent);
-            bool modeChanged = mode != Theme.Mode, accentChanged = accent.ToArgb() != Theme.Accent.ToArgb();
+            bool modeChanged = mode != Theme.Mode, accentChanged = accent.ToArgb() != Theme.Picked.ToArgb();
             if (!modeChanged && !accentChanged) return;
             var before = Theme.P;
             var accentBefore = Theme.AccentText;
+            LookCover.Behind(main, () =>
+            {
             if (accentChanged)
             {
                 Theme.SetAccent(accent);
@@ -497,6 +562,7 @@ namespace Echoa
             UpdateTray(true);
             panel.ApplyTheme();
             main?.ApplyTheme(before, accentBefore);
+            });
         }
 
         // what the file asks for: an empty or unreadable accent, or Echoa's own cocoa, means Echoa's default
@@ -510,11 +576,14 @@ namespace Echoa
         {
             var before = Theme.P;
             var accentBefore = Theme.AccentText;
-            Theme.SetMode(m);
-            S.Theme = Theme.ModeName(m);
-            SaveSoon();
-            panel.ApplyTheme();
-            main?.ApplyTheme(before, accentBefore);
+            LookCover.Behind(main, () =>
+            {
+                Theme.SetMode(m);
+                S.Theme = Theme.ModeName(m);
+                SaveSoon();
+                panel.ApplyTheme();
+                main?.ApplyTheme(before, accentBefore);
+            });
         }
 
         // ------------------------------------------------------------ tray
@@ -524,9 +593,10 @@ namespace Echoa
             int pct = d == null ? 0 : (int)Math.Round(d.Vol * 100);
             bool muted = d != null && d.Muted, empty = d == null;
             string tip = d == null ? "Echoa · no output device" : Ux.Ellipsize(d.Name, 90) + " · " + (muted ? "muted" : pct + "%");
-            if (!force && pct == trayPct && muted == trayMuted && empty == trayEmpty && tip == trayTip) return;
+            if (!force && pct == trayPct && muted == trayMuted && empty == trayEmpty && tip == trayTip && trayPx == Dpi.TrayIconPx) return;
+            trayPx = Dpi.TrayIconPx;
             trayPct = pct; trayMuted = muted; trayEmpty = empty; trayTip = tip;
-            tray.Update(TrayArt.Render(pct / 100f, muted || empty, SystemInformation.SmallIconSize.Width), tip);
+            tray.Update(TrayArt.Render(pct / 100f, muted || empty, trayPx), tip);
         }
 
         void TrayWheel(int notches)
@@ -541,9 +611,9 @@ namespace Echoa
 
         void ToggleFlyout(bool keyboard)
         {
-            if (panel.Visible) { panel.HidePanel(); return; }
+            if (panel.Visible) { panel.HidePanel(); panel.LastHidden = DateTime.MinValue; return; }
             // a click on the tray icon first takes focus from the open flyout (closing it): don't reopen it
-            if (!keyboard && (DateTime.UtcNow - panel.LastHidden).TotalMilliseconds < 300) return;
+            if (!keyboard && (DateTime.UtcNow - panel.LastHidden).TotalMilliseconds < 300) { panel.LastHidden = DateTime.MinValue; return; }      // only that one click: the next one counts, however quick
             var r = tray.IconRect;
             var anchor = r.IsEmpty ? Cursor.Position : new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
             panel.ShowAt(anchor, keyboard);
@@ -558,6 +628,8 @@ namespace Echoa
                 else if (shazamSeen) ShowShazamIdle();
             }
             if (!panel.Visible && micMeter != null) MicTest(false);
+            engine.SetMeter(panel.Visible);
+            if (!panel.Visible) levels = new Dictionary<string, float>();
             if (panel.Visible && battery != null) battery.Reload(true);   // a file that went stale since the last change
             bool on = panel.Visible && S.NowPlaying;
             if (on && !mediaTimer.Enabled) { media.Refresh(); mediaTimer.Start(); }
@@ -577,6 +649,47 @@ namespace Echoa
         bool shazamSeen;
         List<ShazamFind> shazams;
         bool shazamsBlocked;
+
+        public bool ShazamWaiting => shazamJob != null && !shazamJob.SoundBegun;
+        public float ShazamLevel => shazamJob?.Level ?? 0;
+        SongCapsule capsule;
+        public bool SetSongKey(string text)
+        {
+            string was = S.SongKey;
+            SongKey.Release(tray.Handle);
+            if (text.Length > 0 && !SongKey.Register(tray.Handle, text))
+            {
+                if (was.Length > 0) SongKey.Register(tray.Handle, was);
+                return false;
+            }
+            S.SongKey = text;
+            SaveSoon();
+            return true;
+        }
+
+        // the shortcut: starts, and pressed again stops. With the flyout closed only the capsule shows.
+        void SongKeyPressed()
+        {
+            if (main?.TakesSongKey() == true) return;
+            bool was = ShazamPhase == ShazamPhase.Listening;
+            ShazamClick();
+            if (!panel.Visible) Capsule(was ? "Stopped listening" : "Listening. Press again to stop");
+        }
+
+        void Capsule(string words)
+        {
+            if (capsule == null) capsule = new SongCapsule { Clicked = () => Safe(() => { if (!panel.Visible) ToggleFlyout(true); }) };
+            capsule.Say(words);
+        }
+
+        public void SaveSongService() => S.Save();
+        public void ShazamDismiss() { CancelShazam(); ShowShazamIdle(); }
+        public void ShazamTouch()
+        {
+            if (ShazamPhase != ShazamPhase.Found) return;
+            shazamMsgTimer.Stop();
+            shazamMsgTimer.Start();
+        }
 
         public void ShazamClick()
         {
@@ -637,12 +750,16 @@ namespace Echoa
                     ShazamFound = f;
                     ShazamPhase = ShazamPhase.Found;
                     shazamSeen = panel.Visible;
+                    ShazamTouch();
                     break;
                 case ShazamOutcome.Silence: ShazamMessageFor("Nothing is playing"); break;
                 case ShazamOutcome.Cancelled: ShazamPhase = ShazamPhase.Idle; break;
+                case ShazamOutcome.Failed: ShazamMessageFor(Snap.Devices.Count == 0 ? "No output to listen to" : "No answer from Shazam"); break;
                 default: ShazamMessageFor("Couldn't find it"); break;
             }
             panel.ModelChanged();
+            if (capsule != null && !panel.Visible && o != ShazamOutcome.Cancelled)
+                Capsule(o == ShazamOutcome.Found ? f.Title + (f.Artist.Length > 0 ? " - " + f.Artist : "") : ShazamMessage);
         }
 
         // the history, read the first time it's needed
@@ -701,11 +818,16 @@ namespace Echoa
         }
 
         // ------------------------------------------------------------ main window
-        public void OpenMain(string page, string devId)
+        public void OpenMain(string page, string devId) => OpenMain(page, devId, 0);
+
+        void OpenMain(string page, string devId, int dpi)
         {
             if (panel.Visible) panel.HidePanel();
             if (main == null || main.IsDisposed)
             {
+                // its fonts and measures are made for the screen it opens on
+                var b = MainBounds;
+                Theme.ScreenDpi = dpi > 0 ? dpi : Dpi.At(b.IsEmpty ? Point.Empty : new Point(b.X + Math.Abs(b.Width) / 2, b.Y + Math.Abs(b.Height) / 2));
                 main = new MainWindow(this, page, devId);
                 main.FormClosed += (o, e) => main = null;
                 main.Show();
@@ -741,23 +863,43 @@ namespace Echoa
         {
             if (panel.Visible) panel.SuppressHide = true;
             else Native.SetForegroundWindow(tray.Handle);
-            m.Show(screen, panel.Visible ? ToolStripDropDownDirection.BelowLeft : ToolStripDropDownDirection.AboveLeft);
+            m.Show(PlaceMenu(screen, m.GetPreferredSize(Size.Empty), !panel.Visible, WorkAreas.At(screen).Room));
+        }
+
+        // left of the pointer, below it (above for the tray), turned over when there is no room, and never on the taskbar
+        internal static Point PlaceMenu(Point at, Size size, bool above, Rectangle room)
+        {
+            int y = above ? at.Y - size.Height : at.Y;
+            if (!above && y + size.Height > room.Bottom && at.Y - size.Height >= room.Top) y = at.Y - size.Height;
+            return WorkAreas.Inside(new Rectangle(at.X - size.Width, y, size.Width, size.Height), room).Location;
+        }
+
+        // menu fonts per screen scale and Size, kept: a menu can still be on the screen when the next one is made
+        readonly Dictionary<string, Font> menuFonts = new Dictionary<string, Font>();
+        Font MenuFont(int dpi, bool bold = false)
+        {
+            string key = dpi + "|" + S.Zoom + bold;
+            if (!menuFonts.TryGetValue(key, out var f))
+                using (Theme.ForScreen(dpi)) menuFonts[key] = f = bold ? Theme.UiSemi(9.5f) : Theme.Ui(9.5f);
+            return f;
         }
 
         void ShowTrayMenu(Point screen)
         {
             menu.Items.Clear();
+            menu.Font = MenuFont(Dpi.At(screen));
             var open = Mi("Open Echoa", () => OpenMain(null, null));
-            open.Font = Theme.UiSemi(menu.Font.SizeInPoints);   // Lexend Bold has only a Bold face
+            open.Font = MenuFont(Dpi.At(screen), true);   // Lexend Bold has only a Bold face
             menu.Items.Add(open);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Mi("Exit Echoa", Exit));
             ShowMenu(menu, screen);
         }
 
-        ContextMenuStrip TempMenu()
+        ContextMenuStrip TempMenu(Point screen)
         {
-            var m = Menus.Make(menu.Font);
+            ContextMenuStrip m;
+            using (Theme.ForScreen(Dpi.At(screen))) m = Menus.Make(MenuFont(Dpi.At(screen)));
             m.Closed += (o, e) => { ReleasePanel(); ui.Post(_ => { try { m.Dispose(); } catch { } }, null); };
             return m;
         }
@@ -766,7 +908,7 @@ namespace Echoa
         {
             var p = S.Dev(d.Id);
             bool isDefault = d.Id == Snap.DefaultId;
-            var m = TempMenu();
+            var m = TempMenu(screen);
             m.Items.Add(Mi(isDefault ? "This is your default output" : "Make default", () => { SetDefault(d.Id); panel.ModelChanged(); }, enabled: !isDefault));
             int apps = d.Apps.Count(a => !S.HiddenApps.ContainsKey(a.Exe));
             if (!isDefault && apps > 0) m.Items.Add(Mi(panel.IsPeeked(d.Id) ? "Hide its apps" : "Show its apps", () => panel.TogglePeek(d.Id)));
@@ -778,35 +920,54 @@ namespace Echoa
             ShowMenu(m, screen);
         }
 
+        public void SetPinned(string exe, bool on)
+        {
+            S.Pinned.RemoveAll(p => string.Equals(p, exe, StringComparison.OrdinalIgnoreCase));
+            if (on) S.Pinned.Add(exe);
+            SaveSoon();
+            panel.ModelChanged();
+            main?.ModelChanged();
+        }
+
         public void ShowAppMenu(DevSnap d, AppSnap a, Point screen)
         {
-            var m = TempMenu();
+            var m = TempMenu(screen);
             m.Items.Add(Mi(a.Muted ? "Unmute" : "Mute", () => AppMute(d.Id, a.Key, !a.Muted)));
             if (!a.System && S.AppVolumes.TryGetValue(a.Exe, out float rem))
                 m.Items.Add(Mi("Forget remembered volume (" + (int)Math.Round(rem * 100) + ")", () => { ForgetAppVolume(a.Exe); main?.ModelChanged(); }));
-            // "Move to..." only where Windows lets us (checked once at start); otherwise the item isn't there at all
+            // "Play on" only where Windows lets us (checked once at start); otherwise the item isn't there at all
             if (engine.Out.Supported && !a.System && a.Pids.Count > 0)
             {
-                var mv = Mi("Move to\u2026", null);
-                var sub = Menus.Make(menu.Font);
+                var mv = Mi("Play on", null);
+                var sub = Menus.Make(m.Font);
+                sub.Items.Add(Mi("Follow the current output", () => engine.SetAppOutput(a.Key, null), true, a.OutputId == null));
+                sub.Items.Add(new ToolStripSeparator());
                 foreach (var dev in Snap.Devices)
                 {
                     bool here = a.OutputId != null && string.Equals(a.OutputId, dev.Id, StringComparison.OrdinalIgnoreCase);
                     if (S.Devices.TryGetValue(dev.Id, out var dp) && dp.Hidden && !here) continue;
                     string id = dev.Id;
-                    var it = Mi(Ux.Ellipsize(dev.Name, 48), () => engine.SetAppOutput(a.Key, id), true, here);
-                    if (dev.Name.Length > 48) it.ToolTipText = dev.Name;
+                    string label = MenuLabel(dev, Snap.Devices);
+                    var it = Mi(Ux.Ellipsize(label, 48), () => engine.SetAppOutput(a.Key, id), true, here);
+                    if (label.Length > 48) it.ToolTipText = label;
                     sub.Items.Add(it);
                 }
-                sub.Items.Add(new ToolStripSeparator());
-                sub.Items.Add(Mi("Default", () => engine.SetAppOutput(a.Key, null), true, a.OutputId == null));
                 mv.DropDown = sub;
                 m.Items.Add(mv);
             }
             m.Items.Add(new ToolStripSeparator());
+            if (!a.System)
+            {
+                bool pinned = S.Pinned.Exists(p => string.Equals(p, a.Exe, StringComparison.OrdinalIgnoreCase));
+                m.Items.Add(Mi(pinned ? "Unpin" : "Pin to top", () => SetPinned(a.Exe, !pinned)));
+            }
             m.Items.Add(Mi("Hide " + a.Name, () => { S.HiddenApps[a.Exe] = a.Name; SaveSoon(); panel.ModelChanged(); main?.ModelChanged(); }));
             ShowMenu(m, screen);
         }
+
+        // two outputs with one name are told apart by the small line: "Sony XM5, Bluetooth" and "Sony XM5, Cable"
+        internal static string MenuLabel(DevSnap d, IList<DevSnap> all) =>
+            !string.IsNullOrEmpty(d.Sub) && all.Count(x => string.Equals(x.Name, d.Name, StringComparison.CurrentCultureIgnoreCase)) > 1 ? d.Name + ", " + d.Sub : d.Name;
 
         // every step runs even if an earlier one fails, so Exit, --exit and Minibar's Stop always finish
         bool exiting;
@@ -822,6 +983,8 @@ namespace Echoa
             Safe(() => MicTest(false));
             Safe(CancelShazam);
             Safe(shazamMsgTimer.Stop);
+            Safe(() => SongKey.Release(tray.Handle));
+            Safe(() => capsule?.Dispose());
             Safe(S.Save);
             Safe(media.Dispose);
             Safe(() => battery?.Dispose());

@@ -27,7 +27,7 @@ namespace Echoa
             var p = Flyout(h);
             int bottom = p.Bottom;
             P(p, "animTarget", p.Top); P(p, "animFrom", p.Top); P(p, "animStart", DateTime.UtcNow);
-            ((System.Windows.Forms.Timer)G(p, "anim")).Start();
+            ((FrameTimer)G(p, "anim")).Start();
             h.Media = new NowPlaying { Title = "Song", Artist = "Artist", Playing = true };
             p.ModelChanged();
             Pump(350);
@@ -56,7 +56,7 @@ namespace Echoa
         static void DevicesFit()
         {
             var w = Window(Host(), "Devices", "A");
-            w.Size = w.MinimumSize;   // the smallest window (Windows stops a smaller size there anyway)
+            w.Size = w.LeastForTest;   // the smallest window (Windows stops a smaller size there anyway)
             Pump(50);
             var test = (Control)G(w, "dTest");
             var def = (Control)G(w, "dDefault");

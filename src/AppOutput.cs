@@ -55,13 +55,16 @@ namespace Echoa
             catch (Exception ex) { Fail("reading an app's output failed", ex); return null; }
         }
 
-        // every process of the app, so a browser with many processes moves as one. Stops at the first failure.
+        // every process of the app, so a browser with many processes moves as one. A process that ended meanwhile is skipped
+        // (Windows calls its number invalid): that says nothing about the others. Stops at the first real failure.
         public bool Move(IEnumerable<int> pids, string deviceId)
         {
             if (!supported || be == null) return false;
             try
             {
-                foreach (var pid in pids) be.Set((uint)pid, deviceId);
+                foreach (var pid in pids)
+                    try { be.Set((uint)pid, deviceId); }
+                    catch (ArgumentException) { }
                 return true;
             }
             catch (Exception ex) { Fail("moving an app failed", ex); return false; }

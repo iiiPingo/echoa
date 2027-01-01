@@ -20,8 +20,10 @@ namespace Echoa
         public Icon AppIcon => SystemIcons.Application;
         public Rectangle MainBounds { get; set; }
         public NowPlaying Media { get; set; }
+        public int MovedToDpi;
+        public void MainMovedTo(int dpi, Rectangle bounds) { MovedToDpi = dpi; }
         public bool ShowNowPlaying => Media != null;
-        public bool MicOn => false;
+        public bool MicOn { get; set; }
         public DevSnap Mic => Snap.Inputs.FirstOrDefault();
         public bool MicTesting => false;
         public bool MicTestFailed => false;
@@ -32,29 +34,53 @@ namespace Echoa
         public void DeviceVolume(string id, float v, bool final) { var d = Find(id); if (d != null) d.Vol = v; }
         public void DeviceMute(string id, bool m) { var d = Find(id); if (d != null) d.Muted = m; }
         public void AppVolume(string devId, string key, float v, bool final) { }
-        public void AppMute(string devId, string key, bool m) { }
+        public List<string> MutedApps = new List<string>();
+        public void AppMute(string devId, string key, bool m) { MutedApps.Add(key); }
         public void OpenMain(string page, string devId) { }
         public void MediaCommand(int c) { }
         public float CapOf(string id) => 1f;
         public void ShowDeviceMenu(DevSnap d, Point screen) { }
         public void ShowAppMenu(DevSnap d, AppSnap a, Point screen) { }
+        public Dictionary<string, float> Levels = new Dictionary<string, float>();
+        public float AppLevel(string key) => Levels.TryGetValue(key, out var v) ? v : 0;
+        public bool CanMoveApps { get; set; } = true;
+        public List<string> Moves = new List<string>();
+        public void MoveApp(string key, string deviceId) { Moves.Add(key + ">" + (deviceId ?? "follow")); }
         public void MicMute() { }
         public void MicTest(bool on) { }
         public void SetSimpleFlyout(bool on) { S.SimpleFlyout = on; }
         public void PlayTest(string id) { }
         public void DevicePrefsChanged(string id) { }
         public void ForgetAppVolume(string exe) { }
+        public void ForgetDevice(string id) { S.Devices.Remove(id); }
         public void UnhideApp(string exe) { }
         public void SettingsChanged() { }
+        public void GlassChanged() { GlassTold++; S.ToGlass(); }
+        public int GlassTold;
         public void SetAccent(Color c) { }
         public int ZoomSet;
-        public void SetZoom(int percent) { ZoomSet = percent; S.Zoom = percent; }
+        public void SetZoom(int percent)
+        {
+            ZoomSet = percent; S.Zoom = percent;
+            if (!ZoomLive) return;
+            Theme.Zoom = percent / 100f; Panel?.Rescale(); Main?.Rescale();      // as App does
+        }
+        public bool ZoomLive;
         public bool ShazamOn => S.ShazamButton;
         public ShazamPhase ShazamPhase { get; set; }
         public ShazamFind ShazamFound { get; set; }
         public string ShazamMessage { get; set; } = "";
         public int ShazamClicks;
         public void ShazamClick() { ShazamClicks++; }
+        public bool ShazamWaiting { get; set; }
+        public float ShazamLevel { get; set; }
+        public void ShazamDismiss() { ShazamPhase = ShazamPhase.Idle; ShazamFound = null; Dismissed++; Panel?.ModelChanged(); }
+        public void ShazamTouch() { }
+        public void SaveSongService() { }
+        public void SetPinned(string exe, bool on) { S.Pinned.Remove(exe); if (on) S.Pinned.Add(exe); }
+        public bool SetSongKey(string text) { if (text == KeyTaken) return false; S.SongKey = text; return true; }
+        public string KeyTaken;
+        public int Dismissed;
         public List<string> Opened = new List<string>();
         public void OpenLink(string url) { Opened.Add(url); }
         public string Copied;
@@ -111,11 +137,22 @@ namespace Echoa
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             // pictures of every page and the flyout in every theme: EchoaTests.exe render <dir>
             if (args.Length == 2 && args[0] == "render") { RenderThemes(args[1]); return 0; }
+            if (args.Length >= 2 && args[0] == "glass") return GlassShots(args[1]);
+            if (args.Length == 1 && args[0] == "glass-speed") return GlassSpeed();
+            if (args.Length >= 1 && args[0] == "shown") return ShownSpeed(args.Length > 1);
+            if (args.Length == 2 && args[0] == "shots") return FlyoutShots(args[1]);
+            if (args.Length == 2 && args[0] == "top-bar") return TopBarShots(args[1]);
+            if (args.Length == 2 && args[0] == "glass-flyout") return GlassFlyoutShots(args[1]);
+            StageHub.AllowedForTest = false;      // the other sets look at what the windows paint themselves
+            if (args.Length == 1 && args[0] == "live-move") { int mv = 1; var th3 = new Thread(() => { SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext()); mv = LiveMove(); }); th3.SetApartmentState(ApartmentState.STA); th3.Start(); th3.Join(); return mv; }
+            if (args.Length == 1 && args[0] == "live-zoom") return LiveZoom();
             if (args.Length == 1 && args[0] == "live") return LiveCheck();
             if (args.Length == 2 && args[0] == "pillshot") return PillShot(args[1]);
             if (args.Length == 1 && args[0] == "handles") { T("handles", HandlesFlat); return failed; }
             if (args.Length == 1 && args[0] == "live-output") { int rc = 1; var th2 = new Thread(() => rc = LiveOutput()); th2.SetApartmentState(ApartmentState.MTA); th2.Start(); th2.Join(); return rc; }
 
+            // only some of them: EchoaTests.exe only taskbar: names: "#4 flyout"
+            if (args.Length >= 2 && args[0] == "only") only = args.Skip(1).ToArray();
             T("#2 wheel: small touchpad steps add up to one notch", WheelLogic);
             T("#10 locked file is never replaced", SettingsLocked);
             T("#10 lock that clears during retries loads real settings", SettingsLockClears);
@@ -144,6 +181,15 @@ namespace Echoa
             RunPolish();
             RunPremium();
             RunJuiceNames();
+            RunScreens();
+            RunFlyout();
+            RunFrames();
+            RunFlyoutGlass();
+            RunStart();
+            RunPills();
+            RunSliders();
+            RunTopBar();
+            PagesSet();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed;
         }
@@ -154,8 +200,10 @@ namespace Echoa
             T(name, a);
         }
 
+        static string[] only;
         static void T(string name, Action a)
         {
+            if (only != null && !only.Any(o => name.IndexOf(o, StringComparison.OrdinalIgnoreCase) >= 0)) return;
             try { a(); passed++; Console.WriteLine("PASS " + name); }
             catch (Exception ex)
             {

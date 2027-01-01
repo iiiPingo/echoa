@@ -10,11 +10,12 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>1.11.0</Version>
+    <Version>1.16.1</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Echoa</Product>
     <Description>Echoa - volume mixer</Description>
     <DebugType>none</DebugType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <!-- Linux/Mono builds: use Mono's .NET Framework 4.8 reference assemblies. On Windows the normal
        reference-assembly package is used, so a plain `dotnet build -c Release` works. -->
@@ -26,8 +27,10 @@
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
-    <!-- Lexend, the same font as Minibar (SIL Open Font License 1.1, see src/fonts/OFL.txt) -->
+    <!-- Lexend, the same font as Minibar, and Noto Sans Arabic for Arabic letters on the glass (SIL Open Font License 1.1) -->
     <EmbeddedResource Include="fonts\Lexend-Medium.ttf" LogicalName="fonts.Lexend-Medium.ttf" />
     <EmbeddedResource Include="fonts\Lexend-Bold.ttf" LogicalName="fonts.Lexend-Bold.ttf" />
+    <EmbeddedResource Include="fonts\NotoSansArabic-Medium.ttf" LogicalName="fonts.NotoSansArabic-Medium.ttf" />
+    <EmbeddedResource Include="fonts\NotoSansArabic-Bold.ttf" LogicalName="fonts.NotoSansArabic-Bold.ttf" />
   </ItemGroup>
 </Project>

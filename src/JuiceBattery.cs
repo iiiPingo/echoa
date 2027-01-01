@@ -110,6 +110,20 @@ namespace Echoa
             return keys;
         }
 
+        // Puts each battery on its device. Headphones plugged in with a cable can carry the same name as their Bluetooth side:
+        // when several outputs match one battery, only the Bluetooth ones show it.
+        public static void Assign(IList<JuiceDevice> list, IList<DevSnap> devs)
+        {
+            var hits = devs.Select(d => Match(list, d)).ToList();
+            for (int i = 0; i < devs.Count; i++)
+            {
+                var j = hits[i];
+                if (j != null && !devs[i].Bluetooth && Enumerable.Range(0, devs.Count).Any(k => hits[k] == j && devs[k].Bluetooth)) j = null;
+                devs[i].Battery = j == null ? -1 : j.Percent;
+                devs[i].BatteryCharging = j != null && j.Charging;
+            }
+        }
+
         // The one headphone/earbud/headset in Juice's list that this audio device is. Equal names, or one inside the other
         // (4+ letters, so "Pro" never matches "AirPods Pro"). Two or more matches is "can't tell": null.
         public static JuiceDevice Match(IList<JuiceDevice> devs, DevSnap d)

@@ -18,19 +18,27 @@ namespace Echoa
             T("theme: OLED and Light set every colour", ThemeComplete);
             T("theme: roles carry over when switching", ThemeRemap);
             T("theme: accent text darkens only on Light", ThemeAccentText);
+            T("theme: a spring past its end still mixes a colour", ThemeMixPast);
             T("theme: the main window recolours live and comes back exactly", ThemeLiveWindow);
             UI("theme: the flyout follows the theme", ThemeLiveFlyout);
-            T("theme: OLED and Light draw a hairline under the title bar", ThemeHairline);
+            T("theme: the page runs to the top edge, without a line", ThemeHairline);
             Theme.SetMode(ThemeMode.Dark);
+        }
+
+        static void ThemeMixPast()
+        {
+            Color a = Color.FromArgb(40, 40, 40), b = Color.FromArgb(255, 250, 255);
+            Check(Theme.Mix(a, b, 1.02f) == Theme.Mix(a, b, 1) && Theme.Mix(a, b, 1) == b, "past the end");
+            Check(Theme.Mix(b, a, -.02f) == b, "before the start");
         }
 
         static void ThemeSetting()
         {
             Check(Settings.Parse(new[] { "theme=oled" }).Theme == "oled", "oled");
-            Check(Settings.Parse(new[] { "theme= LIGHT " }).Theme == "light", "light, any case");
+            Check(Settings.Parse(new[] { "theme= LIGHT " }).Theme == "dark", "light is off for now: dark");
             Check(Settings.Parse(new[] { "theme=purple" }).Theme == "dark", "unknown = dark");
             Check(Settings.Parse(new[] { "volumememory=1" }).Theme == "dark", "missing = dark");
-            Check(new Settings { Theme = "light" }.Serialize().Contains("theme=light"), "written");
+            Check(new Settings { Theme = "oled" }.Serialize().Contains("theme=oled"), "written");
             Check(Theme.ParseMode(null) == ThemeMode.Dark, "null = dark");
         }
 
@@ -96,7 +104,7 @@ namespace Echoa
             try
             {
                 var start = Colours(w);
-                foreach (var m in new[] { ThemeMode.Light, ThemeMode.Oled, ThemeMode.Light })
+                foreach (var m in new[] { ThemeMode.Oled })
                 {
                     h.SetTheme(m);
                     Check(w.BackColor == Theme.Bg, m + ": window");
@@ -105,7 +113,7 @@ namespace Echoa
                         // 2.0: controls on a Settings or Devices card take the card's colour (their own back is the glass key)
                         bool onCard = c.Parent is CardPanel || c is CardPanel;
                         Check(c.BackColor == Theme.Bg || c.BackColor == Theme.Field || (onCard && c.BackColor == Theme.Card), m + ": " + c.GetType().Name + " back " + c.BackColor);
-                        if (c is Label || c is TextBox) Check(c.ForeColor == Theme.Text || c.ForeColor == Theme.Sub || c.ForeColor == Theme.Dim, m + ": " + c.GetType().Name + " text " + c.ForeColor);
+                        if (c is Label || c is TextBox) Check(c.ForeColor == Theme.Text || c.ForeColor == Theme.Sub || c.ForeColor == Theme.Dim || c.ForeColor == Theme.AccentText, m + ": " + c.GetType().Name + " text " + c.ForeColor);
                     });
                     Check(Settings.Parse(h.S.Serialize().ToArray()).Theme == Theme.ModeName(m), m + ": saved");
                 }
@@ -130,7 +138,8 @@ namespace Echoa
                 using (var b = new Bitmap(p.ClientSize.Width, p.ClientSize.Height))
                 {
                     using (var g = Graphics.FromImage(b)) { g.Clear(Theme.Bg); p.PaintAll(g); }
-                    Check(b.GetPixel(2, b.Height / 2).ToArgb() == Palette.Light.Bg.ToArgb(), "flyout canvas is light");
+                    var px = b.GetPixel(2, b.Height / 2); var bg = Palette.Light.Bg;   // the page is a gradient with a little grain: near is right
+                    Check(Math.Abs(px.R - bg.R) <= 8 && Math.Abs(px.G - bg.G) <= 8 && Math.Abs(px.B - bg.B) <= 8, "flyout canvas is light: " + px);
                 }
                 h.SetTheme(ThemeMode.Oled);
                 Check(p.BackColor == Color.FromArgb(0, 0, 0), "oled");
@@ -148,13 +157,13 @@ namespace Echoa
             h.Main = w;
             try
             {
-                int x = w.ClientSize.Width - 30;
+                int x = w.ClientSize.Width / 2;
                 Color Top() { using (var b = new Bitmap(w.Width, w.Height)) { w.DrawToBitmap(b, new Rectangle(0, 0, w.Width, w.Height)); var o = w.PointToScreen(Point.Empty); return b.GetPixel(o.X - w.Left + x, o.Y - w.Top); } }
                 var darkTop = Top();
                 foreach (var m in new[] { ThemeMode.Oled, ThemeMode.Light })
                 {
                     h.SetTheme(m); Pump(30);
-                    Check(Top().ToArgb() == Theme.Hairline.ToArgb(), m + ": no hairline, got " + Top());
+                    Check(Top().ToArgb() != Theme.Hairline.ToArgb(), m + ": a line at the top");
                 }
                 h.SetTheme(ThemeMode.Dark); Pump(30);
                 Check(Top().ToArgb() == darkTop.ToArgb(), "Dark changed");
@@ -297,7 +306,7 @@ namespace Echoa
             // the smallest window, where layouts run out of room first: Devices and Settings, in OLED
             h.SetTheme(ThemeMode.Oled);
             var mw = Window(h, "Settings", null);
-            mw.Size = mw.MinimumSize;
+            mw.Size = mw.LeastForTest;
             foreach (var pg in new[] { 1, 4 })
             {
                 mw.ShowPageForTest(pg); Pump(400);

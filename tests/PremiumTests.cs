@@ -20,7 +20,7 @@ namespace Echoa
             T("premium: every icon glyph in the code has a drawn shape", PremiumDrawnCoverage);
             T("premium: Settings cards share one centred column", PremiumSettingsCards);
             T("premium: Minibar's Apply theme to all is read back from settings.ini", PremiumOutsideTheme);
-            T("premium: theme previews (OLED, Dark, Light) fill the Look card and show the chosen theme", PremiumThemePicker);
+            T("premium: theme previews (OLED, Dark) fill the Look card and show the chosen theme", PremiumThemePicker);
             T("premium: every Settings row ends at the card's right inset", PremiumRightInset);
             T("premium: the drawn + and - sit exactly on their centre", PremiumPlusMinus);
         }
@@ -152,7 +152,7 @@ namespace Echoa
             var w = Window(h, "Settings", null);
             try
             {
-                foreach (var size in new[] { w.MinimumSize, new Size(1200, 760) })
+                foreach (var size in new[] { w.LeastForTest, new Size(1200, 760) })
                 {
                     w.Size = size; Pump(60);
                     var cards = w.SettingsCardsForTest;
@@ -161,13 +161,13 @@ namespace Echoa
                     var card = pick.Parent;
                     var title = card.Controls.OfType<SLabel>().First();
                     Check(pick.Left == title.Left && pick.Right == title.Right, "spans the card: " + pick.Bounds + " vs title " + title.Bounds);
-                    for (int i = 0; i < 3; i++)
+                    for (int i = 0; i < ThemePicker.Modes.Length; i++)
                     {
                         var r = pick.CardRect(i);
                         Check(r.Width >= 60 && r.Left >= 0 && r.Right <= pick.Width, "preview " + i + " " + r);
                         if (i > 0) Check(r.Left > pick.CardRect(i - 1).Right, "previews do not overlap");
                     }
-                    Check(pick.CardRect(2).Right == pick.Width && pick.CardRect(0).Left == 0, "previews end at both edges");
+                    Check(pick.CardRect(ThemePicker.Modes.Length - 1).Right == pick.Width && pick.CardRect(0).Left == 0, "previews end at both edges");
                 }
                 var keep = Theme.Mode;
                 try
@@ -193,7 +193,7 @@ namespace Echoa
             var w = Window(h, "Settings", null);
             try
             {
-                foreach (var size in new[] { w.MinimumSize, new Size(1200, 760) })
+                foreach (var size in new[] { w.LeastForTest, new Size(1200, 760) })
                 {
                     w.Size = size; Pump(60);
                     foreach (var card in w.SettingsCardsForTest)
@@ -206,8 +206,8 @@ namespace Echoa
                             if (k is SLabel l && l != title)
                             {
                                 // a caption: vertically centred on its control, which ends at the same inset
-                                var ctl = card.Controls.Cast<Control>().FirstOrDefault(c => !(c is SLabel) && c.Top == l.Top);
-                                Check(ctl != null && ctl.Height == l.Height, "caption " + l.Text + " lines up with its control");
+                                var ctl = card.Controls.Cast<Control>().FirstOrDefault(c => !(c is SLabel) && c.Top < l.Top + l.Height / 2 && c.Bottom > l.Top + l.Height / 2);
+                                Check(ctl != null && l.Right < ctl.Left && l.Left == title.Left, "caption " + l.Text + " lines up with its control");
                                 continue;
                             }
                             Check(card.Width - k.Right == inset, k.GetType().Name + " ends " + (card.Width - k.Right) + " from the edge, not " + inset);
@@ -249,7 +249,7 @@ namespace Echoa
                 var f = Settings.LoadFile(file, out var err, 1, 0);
                 Check(err == null, "read: " + err?.Message);
                 App.OutsideTheme(f, out var mode, out var accent);
-                Check(mode == ThemeMode.Light, "mode " + mode);
+                Check(mode == ThemeMode.Dark, "mode " + mode);
                 Check(accent.ToArgb() == Color.FromArgb(0x4C, 0xA8, 0xFF).ToArgb(), "accent " + Theme.Hex(accent));
                 App.OutsideTheme(Settings.Parse(new[] { "theme=oled", "accent=" }), out mode, out accent);
                 Check(mode == ThemeMode.Oled && accent.ToArgb() == Theme.DefaultAccent.ToArgb(), "empty accent is Echoa's cocoa");

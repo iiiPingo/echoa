@@ -12,6 +12,11 @@ namespace Echoa
     {
         static void RunShazam()
         {
+            UI("shazam: the Songs list groups by day and searches", ShazamSongList);
+            T("shazam: pins, the shortcut's words and 1.11.0 settings", ExtrasSettings);
+            UI("shazam: nothing overlaps on the new pages and card, 100% and 150%", Part3Overlap);
+            UI("sidebar: the four \"When it connects\" combinations", ConnectChoices);
+            UI("song: setting the shortcut ends when the button is left", ShortcutRecording);
             T("shazam: CRC-32 is the standard one", ShazamCrc);
             T("shazam: signature bytes follow Shazam's format", ShazamFormat);
             T("shazam: FFT matches a plain DFT", ShazamFft);
@@ -30,6 +35,8 @@ namespace Echoa
             T("shazam: a later try can still find it", ShazamJobFindsLater);
             T("shazam: network trouble ends as a failure, logged", ShazamJobFails);
             T("shazam: a click while listening stops it at once", ShazamJobCancel);
+            T("shazam: one failed request doesn't end the search", ShazamJobErrors);
+            T("shazam: silence at the start waits for the music", ShazamJobWaits);
             T("shazam: music on another output than the default (SteelSeries Sonar) is still heard", ShazamJobOtherOutput);
             T("shazam: a loud game on one output doesn't hide the music on another", ShazamJobTwoOutputs);
             T("shazam: times read Today / Yesterday / date", ShazamWhen);
@@ -335,6 +342,194 @@ namespace Echoa
             Check(sw.ElapsedMilliseconds < 1500 && got.SequenceEqual(new[] { ShazamOutcome.Cancelled }), "cancelled quickly");
         }
 
+        static List<ShazamOutcome> Ran(Func<ShazamSignature, ShazamFind> rec, Func<int, float[]> audio = null)
+        {
+            var got = new List<ShazamOutcome>();
+            Job(audio ?? (a => Music(4)), rec, got).Run();
+            return got;
+        }
+
+        static void ShazamJobErrors()
+        {
+            Func<ShazamFind> fail = () => throw new System.Net.WebException("no route");
+            var song = new ShazamFind { Title = "T" };
+            int n = 0;
+            Check(Ran(s => ++n == 1 ? fail() : song).SequenceEqual(new[] { ShazamOutcome.Found }) && n == 2, "error, then a match");
+            var got = new List<ShazamOutcome>(); n = 0;
+            new ShazamJob(null, (o, f) => got.Add(o)) { Heard = a => new List<KeyValuePair<float[], int>> { Out(Music(4)), Out(Music(4)) }, Recognizer = s => ++n == 1 ? fail() : song, Marks = new[] { 0, 0, 0 } }.Run();
+            Check(got.SequenceEqual(new[] { ShazamOutcome.Found }) && n == 2, "the first source fails, the second matches");
+            n = 0;
+            Check(Ran(s => { n++; return fail(); }).SequenceEqual(new[] { ShazamOutcome.Failed }) && n == 3, "all errors: every try made");
+            n = 0;
+            Check(Ran(s => ++n == 2 ? (ShazamFind)null : fail()).SequenceEqual(new[] { ShazamOutcome.NotFound }) && n == 3, "one answer among errors");
+            n = 0;
+            Check(Ran(s => { n++; throw new ShazamBusyException(); }).SequenceEqual(new[] { ShazamOutcome.Failed }) && n == 1, "429 stops the search");
+            var j = new ShazamJob(null, (o, f) => { }) { Marks = ShazamJob.TryAtMs };
+            Check(j.TimeLimit(0) == 3500 && j.TimeLimit(1) == 3500 && j.TimeLimit(2) == 8000, "time limits");
+        }
+
+        static void ShazamJobWaits()
+        {
+            // the fake clock: 'loud' says how much new sound arrived by this time
+            Func<Func<int, int>, List<ShazamOutcome>> run = loud =>
+            {
+                var got = new List<ShazamOutcome>();
+                var job = new ShazamJob(null, (o, f) => got.Add(o)) { Loud = loud, Audio = a => Music(4), Recognizer = s => null, Marks = new[] { 0, 0, 0 }, PollMs = 5, SilenceMs = 150 };
+                job.Run();
+                return got;
+            };
+            int sum = 0;
+            Check(run(ms => { if (ms < 60) return 0; sum += 100; return 100; }).SequenceEqual(new[] { ShazamOutcome.NotFound }) && sum == 500, "silence, then music: begins after half a second of sound");
+            Check(run(ms => 0).SequenceEqual(new[] { ShazamOutcome.Silence }), "silence to the end");
+            bool blip = false;
+            Check(run(ms => { if (blip) return 0; blip = true; return 200; }).SequenceEqual(new[] { ShazamOutcome.Silence }), "a blip doesn't start it");
+            // cancel while waiting for music, between tries, and during a request
+            foreach (var when in new[] { "waiting", "between", "asking" })
+            {
+                var got = new List<ShazamOutcome>();
+                var job = new ShazamJob(null, (o, f) => { lock (got) got.Add(o); }) { Audio = a => Music(4), Marks = new[] { 0, 60000, 60000 } };
+                if (when == "waiting") job.Loud = ms => 0;
+                job.Recognizer = s => { if (when == "asking") { job.Cancel(); throw new System.Net.WebException("aborted"); } return null; };
+                var t = System.Threading.Tasks.Task.Run(() => job.Run());
+                System.Threading.Thread.Sleep(150);
+                job.Cancel(); job.Cancel();
+                Check(t.Wait(2000) && got.SequenceEqual(new[] { ShazamOutcome.Cancelled }), "cancel while " + when + ": " + string.Join(",", got));
+            }
+        }
+
+        static void ShazamSongList()
+        {
+            using (var f = new System.Windows.Forms.Form())
+            using (var l = new ShazamList(1f) { Size = new Size(700, 500) })
+            {
+                f.Controls.Add(l);
+                var now = DateTime.Now;
+                var a = new ShazamFind { Title = "Paper Lanterns", Artist = "Mio Arai", Time = now };
+                var b = new ShazamFind { Title = "Low Tide", Artist = "The Quiet Hours", Time = now.AddDays(-1) };
+                l.SetItems(new[] { a, b });
+                Check(l.Count == 2 && l.DaysForTest.SequenceEqual(new[] { "Today", "Yesterday" }), "days: " + string.Join(",", l.DaysForTest));
+                Check(l.PartForTest(a, "sp").X < l.PartForTest(a, "yt").X && l.PartForTest(a, "copy").X < l.PartForTest(a, "forget").X, "Spotify first");
+                l.YouTubeFirst = () => true;
+                Check(l.PartForTest(a, "yt").X < l.PartForTest(a, "sp").X, "then the service used last");
+                l.Filter = "quiet";
+                Check(l.Count == 2 && l.DaysForTest.SequenceEqual(new[] { "Yesterday" }) && l.PartForTest(a, "sp").IsEmpty, "search by artist");
+            }
+        }
+
+        static void ExtrasSettings()
+        {
+            Check(SongKey.Text(System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Shift | System.Windows.Forms.Keys.S, false) == "Ctrl+Shift+S", "words");
+            Check(SongKey.Text(System.Windows.Forms.Keys.D5, true) == "Win+5", "digit with Win");
+            Check(SongKey.Text(System.Windows.Forms.Keys.S, false) == null && SongKey.Text(System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.ControlKey, false) == null, "needs a modifier and a key");
+            Check(SongKey.TryParse("Ctrl+Alt+F9", out int m, out var k) && m == 3 && k == System.Windows.Forms.Keys.F9, "read back");
+            Check(!SongKey.TryParse("S", out _, out _) && !SongKey.TryParse("Ctrl+123", out _, out _) && !SongKey.TryParse("", out _, out _), "junk");
+            // a file from 1.11.0 has none of the new lines, and none are added by loading and saving it
+            var old = Settings.Parse(new[] { "scrolltray=1", "shazambutton=1" });
+            Check(old.MiddleMute && old.SongKey == "" && old.Pinned.Count == 0, "defaults");
+            var again = old.Serialize();
+            Check(!again.Any(l => l.StartsWith("middlemute") || l.StartsWith("songkey") || l.StartsWith("pinned") || l.StartsWith("songservice")), "nothing new written");
+            old.Pinned.AddRange(new[] { "b.exe", "a.exe" }); old.SongKey = "Win+S"; old.MiddleMute = false; old.SongYouTube = true;
+            var back = Settings.Parse(old.Serialize());
+            Check(back.Pinned.SequenceEqual(new[] { "b.exe", "a.exe" }) && back.SongKey == "Win+S" && !back.MiddleMute && back.SongYouTube, "round trip");
+        }
+
+        static void NoOverlap(string where, IEnumerable<Rectangle> parts, Rectangle within)
+        {
+            var list = parts.ToList();
+            for (int i = 0; i < list.Count; i++)
+            {
+                Check(within.Contains(list[i]), where + ": " + list[i] + " leaves " + within);
+                for (int j = i + 1; j < list.Count; j++) Check(!list[i].IntersectsWith(list[j]), where + ": " + list[i] + " over " + list[j]);
+            }
+        }
+
+        static void Part3Overlap()
+        {
+            string shots = Environment.GetEnvironmentVariable("ECHOA_SHOTS");
+            int was = Dpi.ForTest;
+            foreach (int dpi in new[] { 96, 144 })
+            {
+                Dpi.ForTest = dpi;
+                try
+                {
+                    var h = Host();
+                    h.S.RulesOn = h.S.BlockSteal = h.S.CapsOn = false;
+                    h.S.Dev("A").AutoDefault = true;
+                    h.Shazams.Add(new ShazamFind { Title = "Paper Lanterns", Artist = "Mio Arai", Time = DateTime.Now });
+                    var w = Window(h, "Devices", "A");
+                    try
+                    {
+                        w.Size = w.LeastForTest; Pump(60);
+                        var card = ((Control)G(w, "dTest")).Parent;
+                        var on = card.Controls.Cast<Control>().Where(x => x.Visible && !(x is Label)).Select(x => x.Bounds).ToList();
+                        // the cap slider reaches past the text column to draw its knob
+                        NoOverlap("Outputs card " + dpi, on, new Rectangle(0, 0, card.Width, card.Height));
+                        Check(card.Bottom <= card.Parent.ClientSize.Height, "Outputs card fits the page at " + dpi);
+                        if (shots != null && dpi == 96) { w.ClientSize = new Size(820, 660); Pump(100); using (var b = SnapWindow(w)) b.Save(Path.Combine(shots, "outputs.png")); }
+                        w.ShowPageFor("Shazams", null); Pump(400);
+                        var list = (ShazamList)G(w, "shazamList");
+                        NoOverlap("song row " + dpi, new[] { "sp", "yt", "copy", "forget" }.Select(k => list.PartForTest(h.Shazams[0], k)), new Rectangle(0, 0, list.Width, list.Height));
+                    }
+                    finally { w.Dispose(); }
+                    h.ShazamPhase = ShazamPhase.Found;
+                    h.ShazamFound = new ShazamFind { Title = "A very long song title that will not fit on two lines of the card at all", Artist = "NAOKI", Album = "Album name" };
+                    var p = Flyout(h);
+                    try
+                    {
+                        Pump(600);
+                        NoOverlap("song card " + dpi, new[] { "song#close", "song#yt", "song#sp", "song#copy" }.Select(p.SongCardPartForTest), p.SongCardPartForTest("song#card"));
+                        if (shots != null && dpi == 96) using (var b = new Bitmap(p.ClientSize.Width, p.ClientSize.Height)) { using (var g = Graphics.FromImage(b)) p.PaintAll(g); b.Save(Path.Combine(shots, "card.png")); }
+                    }
+                    finally { p.Dispose(); }
+                }
+                finally { Dpi.ForTest = was; }
+            }
+        }
+
+        static void ShortcutRecording()
+        {
+            var h = Host();
+            h.S.SongKey = "Ctrl+Alt+F9";
+            var w = Window(h, "Settings", null);
+            try
+            {
+                var b = (FlatBtn)G(w, "songKeySet");
+                C(b, "OnClick", EventArgs.Empty);
+                Check((bool)G(w, "recording") && w.ActiveControl == b, "the button has the focus, so leaving it ends the recording");
+                Check(w.TakesSongKey() && !(bool)G(w, "recording") && h.S.SongKey == "Ctrl+Alt+F9", "the same shortcut again stays");
+                Check(!w.TakesSongKey(), "otherwise it finds the song");
+                C(b, "OnClick", EventArgs.Empty);
+                C(b, "OnLostFocus", EventArgs.Empty);
+                Check(!(bool)G(w, "recording"), "left without a shortcut");
+            }
+            finally { w.Dispose(); }
+        }
+
+        static void ConnectChoices()
+        {
+            // auto, no-take-over -> what is shown: Windows picks, Switch to it, Don't switch, and both on = Switch to it, as the engine does
+            foreach (var c in new[] { new[] { 0, 0, 0 }, new[] { 1, 0, 1 }, new[] { 0, 1, 2 }, new[] { 1, 1, 1 } })
+            {
+                var h = Host();
+                h.S.Dev("A").AutoDefault = c[0] == 1;
+                h.S.Dev("A").NoSteal = c[1] == 1;
+                var w = Window(h, "Devices", "A");
+                try
+                {
+                    var seg = (Segmented)G(w, "dConnect");
+                    Check(seg.Index == c[2], "auto " + c[0] + " nosteal " + c[1] + " shows " + seg.Index);
+                    Check(h.S.Dev("A").AutoDefault == (c[0] == 1) && h.S.Dev("A").NoSteal == (c[1] == 1), "shown, not changed");
+                    foreach (var pick in new[] { 1, 0, 2 })
+                    {
+                        seg.Pick(pick);
+                        if (pick == c[2] && pick == 1) continue;      // already on it: nothing is picked
+                        Check(h.S.Dev("A").AutoDefault == (pick == 1) && h.S.Dev("A").NoSteal == (pick == 2), "picking " + pick);
+                    }
+                }
+                finally { w.Dispose(); }
+            }
+        }
+
         static KeyValuePair<float[], int> Out(float[] a) => new KeyValuePair<float[], int>(a, 16000);
 
         // Sonar: the default output ("Gaming") is silent, the song plays on "Media" / "Aux"
@@ -395,10 +590,10 @@ namespace Echoa
         static void ShazamWhen()
         {
             var now = new DateTime(2026, 12, 3, 20, 0, 0);
-            Check(ShazamList.When(new DateTime(2026, 12, 3, 9, 5, 0), now) == "Today 09:05", "today");
-            Check(ShazamList.When(new DateTime(2026, 12, 2, 23, 59, 0), now) == "Yesterday 23:59", "yesterday");
-            Check(ShazamList.When(new DateTime(2026, 11, 20, 8, 0, 0), now) == "20 Nov, 08:00", "this year");
-            Check(ShazamList.When(new DateTime(2025, 1, 2, 8, 0, 0), now) == "2 Jan 2025, 08:00", "older");
+            Check(ShazamList.Day(new DateTime(2026, 12, 3, 9, 5, 0), now) == "Today", "today");
+            Check(ShazamList.Day(new DateTime(2026, 12, 2, 23, 59, 0), now) == "Yesterday", "yesterday");
+            Check(ShazamList.Day(new DateTime(2026, 11, 20, 8, 0, 0), now) == "20 November", "this year");
+            Check(ShazamList.Day(new DateTime(2025, 1, 2, 8, 0, 0), now) == "2 January 2025", "older");
         }
 
         static void Click(Control c, Point p)
@@ -437,6 +632,7 @@ namespace Echoa
                 h.ShazamPhase = ShazamPhase.Found;
                 h.ShazamFound = new ShazamFind { Title = "Song", Artist = "Band", Spotify = "https://open.spotify.com/track/x" };
                 p.Relayout(); Pump(30);
+                C(p, "OnMouseLeave", EventArgs.Empty); p.FoldSongCard(); Pump(600);
                 Check(!p.StripCompactForTest, "found shows the full strip with the cover");
                 Click(p, Mid(p.StripPartForTest("np#yt")));
                 Click(p, Mid(p.StripPartForTest("np#sp")));
@@ -530,9 +726,11 @@ namespace Echoa
                 // missing art fallback paints cleanly without throwing
                 h.ShazamPhase = ShazamPhase.Found;
                 h.ShazamFound = new ShazamFind { Title = "Nightcall", Artist = "Kavinsky", Album = "OutRun", Spotify = "https://open.spotify.com/track/0U0ldCRmgCqhVvD6ksG63j" };
-                p.Relayout(); Pump(30);
-                Click(p, Mid(p.StripPartForTest("np#found")));
-                Check(p.SongCardOpenForTest && p.Visible, "card opens inside flyout without hiding it");
+                h.Panel = p;
+                var song = h.ShazamFound;
+                Action again = () => { h.ShazamPhase = ShazamPhase.Found; h.ShazamFound = new ShazamFind { Title = song.Title, Artist = song.Artist }; p.Relayout(); Pump(600); };
+                p.Relayout(); Pump(600);
+                Check(p.SongCardOpenForTest && p.Visible, "the bar grows into the card by itself");
                 using (var bmp = new Bitmap(p.ClientSize.Width, p.ClientSize.Height))
                 using (var g = Graphics.FromImage(bmp))
                 {
@@ -551,26 +749,26 @@ namespace Echoa
                 // Esc closes the card without closing the flyout
                 var msg = new Message();
                 C(p, "ProcessCmdKey", new object[] { msg, Keys.Escape });
-                Check(!p.SongCardOpenForTest && p.Visible, "Esc closes card only, flyout stays visible");
+                Check(!p.SongCardOpenForTest && p.Visible && h.Dismissed == 1, "Esc closes card only, flyout stays visible");
 
-                // reopen and dismiss via close button
-                Click(p, Mid(p.StripPartForTest("np#found")));
-                Check(p.SongCardOpenForTest, "reopened");
+                again();
                 Click(p, Mid(p.SongCardPartForTest("song#close")));
-                Check(!p.SongCardOpenForTest && p.Visible, "close x dismisses card");
+                Check(!p.SongCardOpenForTest && p.Visible && h.Dismissed == 2, "close x dismisses card");
 
-                // reopen and dismiss by clicking outside card
-                Click(p, Mid(p.StripPartForTest("np#found")));
-                var cardR = p.SongCardPartForTest("song#card");
-                Click(p, new Point(cardR.X + 10, Math.Min(p.ClientSize.Height - 4, cardR.Bottom + 10)));
-                Check(!p.SongCardOpenForTest && p.Visible, "click outside dismisses card");
+                // folds to the bar showing the song; a click opens it again
+                again();
+                C(p, "OnMouseLeave", EventArgs.Empty);
+                p.FoldSongCard(); Pump(600);
+                Check(!p.SongCardOpenForTest && !p.StripPartForTest("np#found").IsEmpty, "folded");
+                Click(p, Mid(p.StripPartForTest("np#found"))); Pump(600);
+                Check(p.SongCardOpenForTest, "reopened");
 
                 // with cover art bitmap + HidePanel dismisses card cleanly
                 using (var art = new Bitmap(64, 64))
                 {
                     using (var g = Graphics.FromImage(art)) g.Clear(Color.Crimson);
                     h.ShazamFound.Art = art;
-                    Click(p, Mid(p.StripPartForTest("np#found")));
+                    again(); h.ShazamFound.Art = art; p.Relayout();
                     using (var bmp = new Bitmap(p.ClientSize.Width, p.ClientSize.Height))
                     using (var g = Graphics.FromImage(bmp)) { g.Clear(Theme.Bg); p.PaintAll(g); }
                     p.HidePanel();
@@ -589,7 +787,7 @@ namespace Echoa
                 Check(p.ShazamHoverLabelForTest == null, "no tooltip before hover");
                 var btn = Mid(p.StripPartForTest("np#shz"));
                 C(p, "OnMouseMove", new MouseEventArgs(MouseButtons.None, 0, btn.X, btn.Y, 0));
-                Check(p.ShazamHoverLabelForTest == "Shazam", "idle hover shows Shazam: " + p.ShazamHoverLabelForTest);
+                Check(p.ShazamHoverLabelForTest == "What song is this?", "idle hover shows Shazam: " + p.ShazamHoverLabelForTest);
 
                 foreach (var m in new[] { ThemeMode.Dark, ThemeMode.Oled, ThemeMode.Light })
                 {
@@ -600,7 +798,7 @@ namespace Echoa
 
                 h.ShazamPhase = ShazamPhase.Listening;
                 p.Relayout(); Pump(30);
-                Check(p.ShazamHoverLabelForTest == "Cancel Shazam", "listening hover shows Cancel Shazam: " + p.ShazamHoverLabelForTest);
+                Check(p.ShazamHoverLabelForTest == "Click to stop", "listening hover says click to stop: " + p.ShazamHoverLabelForTest);
 
                 C(p, "OnMouseMove", new MouseEventArgs(MouseButtons.None, 0, 2, 2, 0));
                 Check(p.ShazamHoverLabelForTest == null, "moving away clears tooltip");

@@ -15,6 +15,7 @@ namespace Echoa
 
         public event Action<bool> Activated;      // true = from keyboard
         public event Action<Point> MenuRequested;
+        public event Action MiddleClick;
         public event Action<int> Wheel;           // wheel notches (+ up), fractional deltas accumulated
         public Action<Message> OtherMessage;      // single-instance "show" etc.
 
@@ -147,6 +148,9 @@ namespace Echoa
                             // Enter can report twice; one activation per press
                             if ((DateTime.UtcNow - lastSelect).TotalMilliseconds > 200) Activated?.Invoke(ev == NIN_KEYSELECT);
                             lastSelect = DateTime.UtcNow;
+                            break;
+                        case 0x208 /* WM_MBUTTONUP: once per click */:
+                            MiddleClick?.Invoke();
                             break;
                         case WM_CONTEXTMENU:
                             long w = (long)m.WParam;

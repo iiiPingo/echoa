@@ -61,7 +61,7 @@ namespace Echoa
         }
     }
 
-    // Central ~120fps animation coordinator. Strictly 0% CPU and 0 active timers when idle or hidden.
+    // Central animation coordinator, one step for each picture of the screen. Strictly 0% CPU and 0 active timers when idle or hidden.
     static class Motion
     {
         [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint uPeriod);
@@ -84,7 +84,7 @@ namespace Echoa
         static readonly Dictionary<string, Slot> slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
         static readonly List<Slot> active = new List<Slot>();
         static readonly HashSet<Control> dirty = new HashSet<Control>();
-        static readonly Timer timer;
+        static readonly FrameTimer timer;
         static readonly Stopwatch clock = new Stopwatch();
         static long lastTicks;
         static bool smoothUi = true;
@@ -103,7 +103,7 @@ namespace Echoa
         static Motion()
         {
             RefreshSystemAnimationFlag();
-            timer = new Timer { Interval = 8 };
+            timer = new FrameTimer();
             timer.Tick += (o, e) => Tick();
             try
             {
@@ -180,6 +180,7 @@ namespace Echoa
 
         public static float Spring(Control owner, string key, float target, float omega, out float velocity)
         {
+            if (Glaze.On) { float at = Glaze.Spring(owner, key, target, omega); velocity = Glaze.Vel(owner, key); return at; }
             string fullKey = KeyOf(owner, key);
             if (!slots.TryGetValue(fullKey, out var s) || s.Control != owner)
             {
@@ -220,6 +221,7 @@ namespace Echoa
         // Quintic ease-out tween, safe to call from OnPaint.
         public static float Tween(Control owner, string key, float target, float durationMs)
         {
+            if (Glaze.On) return Glaze.Tween(owner, key, target, durationMs);
             string fullKey = KeyOf(owner, key);
             float dur = Math.Max(0.015f, durationMs / 1000f);
             if (!slots.TryGetValue(fullKey, out var s) || s.Control != owner)

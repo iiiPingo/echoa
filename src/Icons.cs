@@ -7,10 +7,11 @@ namespace Echoa
     static class Icons
     {
         // crisp vector Shazam "S" mark: two 180-degree symmetric interlocking curved links
-        public static void Shazam(Graphics g, RectangleF r, Color c)
+        public static void Shazam(Graphics g, RectangleF r, Color c, float weight = .125f, float least = 1.45f)
         {
             float n = Math.Min(r.Width, r.Height);
             if (n < 2f) return;
+            if (Glaze.On) { Glaze.Art("shazam" + weight, r, c, (g2, r2) => Shazam(g2, r2, Color.White, weight, least)); return; }
             var st = g.Save();
             var oldSmooth = g.SmoothingMode;
             var oldPixel = g.PixelOffsetMode;
@@ -22,7 +23,7 @@ namespace Echoa
                 float rad = n * 0.205f;
                 float oy = n * 0.102f;
                 float dx = n * 0.125f;
-                float sw = Math.Max(1.45f, n * 0.125f);
+                float sw = Math.Max(least, n * weight);
                 g.TranslateTransform(cx, cy);
                 g.RotateTransform(-45f);
                 using (var path = new GraphicsPath())
@@ -45,7 +46,8 @@ namespace Echoa
             }
         }
 
-        public static void Listen(Graphics g, RectangleF r, Color c) => Shazam(g, r, c);
+        // in the side menu: as fine as the icons beside it
+        public static void Listen(Graphics g, RectangleF r, Color c) => Shazam(g, r, c, .082f, 1.2f);
 
         // the app's own icon at the exact size the flyout draws it (crisper than scaling a 32 px icon)
         public static Bitmap FromExe(string path, int px)

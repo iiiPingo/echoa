@@ -23,8 +23,10 @@ namespace Echoa
         public static Color Field => P.Field;         // text box and drop-down
         public static Color Chip => P.Chip;           // small pills inside cards ("2 apps", Test, Forget)
         public static Color Border => P.Border;
+        public static bool Black => Mode == ThemeMode.Oled;      // cards and panels are the black of the page, parted by a thin line
         public static Color Hairline => P.Hairline;   // 1px edge round buttons and fields (OLED, Light); empty = none (Dark)
         public static Color Text => P.Text;
+        public static Color Wash => IsLight ? Color.Black : Color.White;   // laid thinly over glass: pills, rows, tracks
         public static Color Sub => P.Sub;
         public static Color Dim => P.Dim;
         public static Color Track => P.Track;         // slider track
@@ -44,12 +46,12 @@ namespace Echoa
         // the logo glyph alone (no tile) at the top of the sidebar: white, or the text colour on Light
         public static Color GlyphColor => IsLight ? Text : Color.White;
 
+        // Light is off for now: it can't be picked, and settings that still say light get Dark. Its palette stays for later.
         public static ThemeMode ParseMode(string s)
         {
             switch ((s ?? "").Trim().ToLowerInvariant())
             {
                 case "oled": return ThemeMode.Oled;
-                case "light": return ThemeMode.Light;
                 default: return ThemeMode.Dark;
             }
         }
@@ -114,6 +116,7 @@ namespace Echoa
         public static readonly Color[] Presets =
         {
             DefaultAccent,                      // Echoa cocoa
+            Color.FromArgb(236, 236, 236),      // off-white
             Color.FromArgb(76, 168, 255),       // blue
             Color.FromArgb(61, 219, 176),       // mint
             Color.FromArgb(95, 208, 104),       // Juice green
@@ -126,9 +129,15 @@ namespace Echoa
             Color.FromArgb(200, 200, 200),      // silver
         };
 
+        // the colour that was picked. The controls show it, or a plain off-white while "Accent colour on the glass" is off
+        public static Color Picked { get; private set; } = DefaultAccent;
+        static readonly Color OffWhite = Color.FromArgb(236, 236, 236);
+        internal static void FreshAccent() => SetAccent(Picked);
+
         public static void SetAccent(Color c)
         {
-            c = Color.FromArgb(255, c.R, c.G, c.B);
+            Picked = c = Color.FromArgb(255, c.R, c.G, c.B);
+            if (Echoa.Glass.Mono) c = OffWhite;
             if (c.ToArgb() == DefaultAccent.ToArgb())
             {
                 Accent = DefaultAccent;
@@ -145,8 +154,12 @@ namespace Echoa
             LogoB = Mix(c, Color.White, 0.08f);
         }
 
-        public static Color Mix(Color a, Color b, float t) =>
-            Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        // a spring can run a little past its end: no colour lies beyond b
+        public static Color Mix(Color a, Color b, float t)
+        {
+            t = Motion.Clamp01(t);
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
 
         public static string Hex(Color c) => "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
 
@@ -170,14 +183,52 @@ namespace Echoa
         // the size picked in Settings (2.0): every font and every measure in the windows grows or shrinks with it
         public static float Zoom = 1f;
         public static readonly int[] ZoomSteps = { 90, 100, 115, 130 };
+        public static int StepZoom(int from, int dir) => ZoomSteps[Math.Max(0, Math.Min(ZoomSteps.Length - 1, Array.IndexOf(ZoomSteps, SnapZoom(from)) + dir))];
+        /// <summary>Ctrl with +, - or 0, on the number pad too: the size it asks for, or 0 when it is another key.</summary>
+        public static int ZoomKey(System.Windows.Forms.Keys k, int now)
+        {
+            if ((k & System.Windows.Forms.Keys.Control) == 0 || (k & System.Windows.Forms.Keys.Alt) != 0) return 0;
+            switch (k & System.Windows.Forms.Keys.KeyCode)
+            {
+                case System.Windows.Forms.Keys.Oemplus: case System.Windows.Forms.Keys.Add: return StepZoom(now, 1);
+                case System.Windows.Forms.Keys.OemMinus: case System.Windows.Forms.Keys.Subtract: return StepZoom(now, -1);
+                case System.Windows.Forms.Keys.D0: case System.Windows.Forms.Keys.NumPad0: return 100;
+            }
+            return 0;
+        }
         public static int SnapZoom(int pct) { if (pct <= 0) return 100; int best = 100; foreach (var z in ZoomSteps) if (Math.Abs(z - pct) < Math.Abs(best - pct)) best = z; return best; }
 
-        public static Font IconOf(float size) => new Font(IconFont, size * Zoom);
-        public static Font Ui(float size) { size *= Zoom; return AppFonts.Make(AppFonts.Medium, size, false) ?? new Font(UiFamily, size); }
-        public static Font UiSemi(float size) { size *= Zoom; return AppFonts.Make(AppFonts.Bold, size, true)
-            ?? (UiSemiFamily != null ? new Font(UiSemiFamily, size) : new Font(UiFamily, size, FontStyle.Bold)); }
-        public static Font UiTitle(float size) { size *= Zoom; return AppFonts.Make(AppFonts.Bold, size, true)
-            ?? (UiDisplaySemi != null ? new Font(UiDisplaySemi, size) : new Font(UiFamily, size, FontStyle.Bold)); }
+        // The scale fonts are made for, in dots per inch: the main window's screen. The flyout and the menus open on any screen
+        // and say so with ForScreen while they make theirs. Fonts are made in pixels, because Windows turns points into pixels
+        // with the main screen's scale, whatever screen the window is on.
+        public static int ScreenDpi = Dpi.OfSystem;
+        public static float Scale => ScreenDpi / 96f * Zoom;
+        public static IDisposable ForScreen(int dpi) { var was = new DpiScope { Was = ScreenDpi }; ScreenDpi = dpi; return was; }
+        sealed class DpiScope : IDisposable { public int Was; bool done; public void Dispose() { if (done) return; done = true; ScreenDpi = Was; } }
+        // (a hair under a whole number: TextRenderer rounds a font's pixels up, and 16.00001 would come out as 17)
+        static float Px(float points) => points * Zoom * ScreenDpi / 72f - 0.01f;
+        static Font Of(string family, float points, FontStyle st = FontStyle.Regular) => new Font(family, Px(points), st, GraphicsUnit.Pixel);
+        // the pixels a font's letters are made for
+        public static float EmPx(Font f, float dpi) => f.Unit == GraphicsUnit.Pixel ? f.Size : f.SizeInPoints * dpi / 72f;
+
+        public static Font IconOf(float size) => Of(IconFont, size * 1.08f);   // 1.08: see Drawn.EmPixels
+        public static Font Ui(float size) => AppFonts.Make(AppFonts.Medium, Px(size), false) ?? Of(UiFamily, size);
+        public static Font UiSemi(float size) => AppFonts.Make(AppFonts.Bold, Px(size), true)
+            ?? (UiSemiFamily != null ? Of(UiSemiFamily, size) : Of(UiFamily, size, FontStyle.Bold));
+        public static Font UiTitle(float size) => AppFonts.Make(AppFonts.Bold, Px(size), true)
+            ?? (UiDisplaySemi != null ? Of(UiDisplaySemi, size) : Of(UiFamily, size, FontStyle.Bold));
+
+        // Arabic letters, by pixel size (shared: never dispose what this returns)
+        static readonly System.Collections.Generic.Dictionary<int, Font> arabic = new System.Collections.Generic.Dictionary<int, Font>();
+        public static Font UiArabicPx(float px, bool bold)
+        {
+            int q = Math.Max(24, (int)Math.Round(px * 4)), key = bold ? -q : q;
+            if (arabic.TryGetValue(key, out var f)) return f;
+            var fam = bold ? AppFonts.ArabicBold : AppFonts.ArabicMedium;
+            var style = bold ? FontStyle.Bold : FontStyle.Regular;
+            try { f = fam == null ? null : new Font(fam, q / 4f, style, GraphicsUnit.Pixel); } catch { f = null; }
+            return arabic[key] = f ?? new Font(UiFamily, q / 4f, style, GraphicsUnit.Pixel);
+        }
 
         // Segoe Fluent Icons / MDL2 glyphs
         public const string GSpeakers = "", GHeadphones = "", GHeadset = "", GBluetooth = "", GMonitor = "",
@@ -197,6 +248,17 @@ namespace Echoa
                 default: return GSpeakers;
             }
         }
+
+        // by its name too: Sonar calls its headphone outputs speakers, and one of its outputs carries the microphone
+        public static string DeviceGlyph(int formFactor, string names)
+        {
+            string n = (names ?? "").ToLowerInvariant();
+            if (n.Contains("microphone")) return GMic;
+            if (formFactor == 3 || formFactor == 5) return GHeadphones;
+            foreach (var w in new[] { "headphone", "headset", "earphone", "earbud", "airpods", " buds", "wh-1000", "wf-1000", "sonar" }) if (n.Contains(w)) return GHeadphones;
+            return DeviceGlyph(formFactor);
+        }
+        public static string DeviceGlyph(DevSnap d) => DeviceGlyph(d.FormFactor, d.WinName + " " + d.Desc + " " + d.Iface + " " + d.WinSub);
 
         static bool FontExists(string name)
         {
@@ -221,6 +283,7 @@ namespace Echoa
             if (r.Width < 1 || r.Height < 1) return;
             c = Glass(c);
             if (c.A == 0) return;
+            if (Glaze.On) { Glaze.Fill(r, c, rad); return; }
             using (var p = Surface.RoundPath(r, rad)) g.FillPath(Surface.Brush(c), p);
         }
 
@@ -229,6 +292,7 @@ namespace Echoa
             if (r.Width < 1 || r.Height < 1) return;
             c = Glass(c);
             if (c.A == 0) return;
+            if (Glaze.On) { Glaze.Line(r, c, rad, w); return; }
             using (var p = Surface.RoundPath(r, rad)) g.DrawPath(Surface.PenOf(c, w), p);
         }
 
@@ -236,6 +300,7 @@ namespace Echoa
         {
             col = Glass(col);
             if (col.A == 0) return;
+            if (Glaze.On) { Glaze.Fill(new RectangleF(c.X - r, c.Y - r, 2 * r, 2 * r), col, r); return; }
             g.FillEllipse(Surface.Brush(col), c.X - r, c.Y - r, 2 * r, 2 * r);
         }
 
@@ -256,6 +321,18 @@ namespace Echoa
         // ---------------------------------------------------------------- logo: cocoa bean + two sound waves (Ripple)
         public static void DrawGlyph(Graphics g, RectangleF r, Color c, bool small)
         {
+            if (Glaze.On) { 
+                Glaze.Art("logo" + small, r, c, (g2, r2) =>
+                {
+                    // the groove is cut out of a region, which has hard edges: drawn large and brought down to size
+                    using (var big = new Bitmap((int)Math.Ceiling(r2.Width) * 6, (int)Math.Ceiling(r2.Height) * 6))
+                    {
+                        using (var gb = Graphics.FromImage(big)) { gb.SmoothingMode = SmoothingMode.AntiAlias; DrawGlyph(gb, new RectangleF(0, 0, big.Width, big.Height), Color.White, small); }
+                        g2.InterpolationMode = InterpolationMode.HighQualityBicubic; g2.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g2.DrawImage(big, r2);
+                    }
+                });
+                return; }
             float n = r.Width, cx = r.X + 0.37f * n, cy = r.Y + 0.52f * n;
             float h = (small ? 0.50f : 0.46f) * n, w = h * 0.66f;
             using (var bean = new GraphicsPath())
@@ -350,11 +427,11 @@ namespace Echoa
             Shadow = Color.FromArgb(90, 0, 0, 0), MenuBack = H(0x1F1E27), MenuHi = H(0x2D2C36), MenuSep = H(0x302F3A),
         }.Done();
 
-        // OLED: still pure black, with a faint glow of the accent and near-black glass
+        // OLED: pure black behind clear glass
         public static readonly Palette Oled = new Palette
         {
             Mode = ThemeMode.Oled,
-            CanvasTop = H(0x000000), CanvasBottom = H(0x000000), GlowA = 26, GlowB = 16, Grain = 3,
+            CanvasTop = H(0x000000), CanvasBottom = H(0x000000), GlowA = 0, GlowB = 0, Grain = 0,
             NavShade = K(0), EdgeTop = W(30), EdgeBottom = W(9), Well = W(6),
             GCard = W(10), GCardSoft = W(6), GCardHi = W(16), GCardHover = W(22), GRowIdle = W(3), GNavHover = W(8), GChip = W(15),
             GBorder = W(32), GHairline = W(22), GTrack = W(30),
@@ -381,16 +458,16 @@ namespace Echoa
         public static Palette For(ThemeMode m) => m == ThemeMode.Oled ? Oled : m == ThemeMode.Light ? Light : Dark;
     }
 
-    // ---------------------------------------------------------------- Lexend, built into the exe (nothing installed on the PC)
+    // ---------------------------------------------------------------- Lexend and Noto Sans Arabic, built into the exe (nothing installed on the PC)
     // Like Fizz's AppFonts: one PrivateFontCollection per file (GDI+ Font objects) plus AddFontMemResourceEx
     // (so TextRenderer / GDI finds the same faces). The memory stays allocated for the life of the process.
     // Lexend-Medium.ttf is family "Lexend Medium" (Regular style); Lexend-Bold.ttf is family "Lexend" with only
     // a Bold face, so it must be created with FontStyle.Bold. Anything failing: null, and Theme falls back to Segoe UI.
     static class AppFonts
     {
-        public static FontFamily Medium, Bold;
+        public static FontFamily Medium, Bold, ArabicMedium, ArabicBold;
         static readonly System.Drawing.Text.PrivateFontCollection[] pfc =
-            { new System.Drawing.Text.PrivateFontCollection(), new System.Drawing.Text.PrivateFontCollection() };
+            { new System.Drawing.Text.PrivateFontCollection(), new System.Drawing.Text.PrivateFontCollection(), new System.Drawing.Text.PrivateFontCollection(), new System.Drawing.Text.PrivateFontCollection() };
 
         [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern IntPtr AddFontMemResourceEx(IntPtr pb, uint cb, IntPtr pdv, ref uint pcFonts);
 
@@ -399,7 +476,7 @@ namespace Echoa
             try
             {
                 bool windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
-                var names = new[] { "fonts.Lexend-Medium.ttf", "fonts.Lexend-Bold.ttf" };
+                var names = new[] { "fonts.Lexend-Medium.ttf", "fonts.Lexend-Bold.ttf", "fonts.NotoSansArabic-Medium.ttf", "fonts.NotoSansArabic-Bold.ttf" };
                 for (int i = 0; i < names.Length; i++)
                 {
                     byte[] data;
@@ -422,6 +499,8 @@ namespace Echoa
                 if (pfc[0].Families.Length == 0 || pfc[1].Families.Length == 0) return;
                 Medium = pfc[0].Families[0];
                 Bold = pfc[1].Families[0];
+                if (pfc[2].Families.Length > 0) ArabicMedium = pfc[2].Families[0];
+                if (pfc[3].Families.Length > 0) ArabicBold = pfc[3].Families[0];
             }
             catch { Medium = Bold = null; }
         }
@@ -433,7 +512,7 @@ namespace Echoa
         }
 
         // the face each file has: Medium as Regular, Bold as Bold (new Font("Lexend", size) would throw: no Regular face)
-        public static Font Make(FontFamily f, float size, bool bold)
+        public static Font Make(FontFamily f, float px, bool bold)
         {
             if (f == null) return null;
             try
@@ -441,7 +520,7 @@ namespace Echoa
                 var want = bold ? FontStyle.Bold : FontStyle.Regular;
                 var other = bold ? FontStyle.Regular : FontStyle.Bold;
                 var style = f.IsStyleAvailable(want) ? want : f.IsStyleAvailable(other) ? other : (FontStyle?)null;
-                return style == null ? null : new Font(f, size, style.Value);
+                return style == null ? null : new Font(f, px, style.Value, GraphicsUnit.Pixel);
             }
             catch { return null; }
         }
@@ -478,7 +557,7 @@ namespace Echoa
                                 if (sweep >= 359.5f) g.DrawEllipse(p, rr);
                                 else g.DrawArc(p, rr, -90, sweep);
                             }
-                        Theme.Disc(g, new PointF(c, c), big * 0.1f, Color.White);
+                        if (sz > 16) Theme.Disc(g, new PointF(c, c), big * 0.1f, Color.White);
                     }
                 }
                 using (var g = Graphics.FromImage(bmp))
@@ -540,30 +619,93 @@ namespace Echoa
         {
             var renderer = new RoundRenderer();
             var m = new BufferedMenuStrip { Renderer = renderer, Font = font, ShowImageMargin = true, ShowCheckMargin = false };
-            m.Padding = new Padding(4, 5, 4, 5);
+            int pad = Math.Max(4, (int)Math.Round((StageHub.Ready ? 7 : 4) * Theme.Scale));
+            m.Padding = new Padding(pad, pad + 1, pad, pad + 1);
+            m.Opening += (o, e) => GlassMenu.Prepare(m);
+            m.Invalidated += (o, e) => GlassMenu.Wake(m);
             m.ItemAdded += (o, e) =>
             {
                 e.Item.MouseEnter += (s2, e2) => m.Invalidate();
                 e.Item.MouseLeave += (s2, e2) => m.Invalidate();
             };
-            m.Opened += (o, e) => renderer.Reset();
-            m.Closed += (o, e) => { renderer.Reset(); Motion.StopForWindow(m); };
+            m.Opened += (o, e) =>
+            {
+                renderer.Reset();
+                if (StageHub.Ready) Beside(m);
+                Hold(m);
+                if (showing.Count == 0) Application.AddMessageFilter(back);
+                showing.Add(m);
+                bool glass = GlassMenu.Take(m);
+                if (!glass && m.Opacity < 1) m.Opacity = 1;
+                if (Win11) Round(m.Handle, glass);
+            };
+            m.Disposed += (o, e) => { Gone(m); GlassMenu.Close(m); };
+            m.Closed += (o, e) => { Gone(m); renderer.Reset(); GlassMenu.Close(m); Motion.StopForWindow(m); };
             if (Win11)
             {
                 m.DropShadowEnabled = false;          // the old square shadow; DWM draws a rounded one
-                m.HandleCreated += (o, e) => Round(m.Handle);
-                m.Opened += (o, e) => Round(m.Handle);
+                m.HandleCreated += (o, e) => Round(m.Handle, StageHub.Ready);
             }
             return m;
         }
 
-        static void Round(IntPtr h)
+        // the menus on the screen; while there are any, the mouse's side buttons only close them
+        static readonly System.Collections.Generic.List<ToolStripDropDown> showing = new System.Collections.Generic.List<ToolStripDropDown>();
+        static readonly BackCloses back = new BackCloses();
+        static int closedAt = Environment.TickCount - 1000;
+        /// <summary>The click that is handled now is the one that closed a menu.</summary>
+        public static bool JustClosed => Environment.TickCount - closedAt < 60;
+
+        static void Gone(ToolStripDropDown m)
+        {
+            if (!showing.Remove(m)) return;
+            closedAt = Environment.TickCount;
+            if (showing.Count == 0) Application.RemoveMessageFilter(back);
+        }
+
+        public static bool CloseAll()
+        {
+            if (showing.Count == 0) return false;
+            foreach (var m in showing.ToArray()) if (m.IsDisposed) Gone(m); else m.Close();
+            return true;
+        }
+
+        sealed class BackCloses : IMessageFilter
+        {
+            public bool PreFilterMessage(ref Message m)
+            {
+                if (m.Msg != 0x20B && m.Msg != 0x20D) return false;
+                try { return CloseAll(); } catch (Exception ex) { Log.Crash(ex); return false; }
+            }
+        }
+
+        // a submenu stands a little apart from its menu, on the side Windows chose
+        static void Beside(ToolStripDropDown m)
+        {
+            if (!(m.OwnerItem?.Owner is ToolStripDropDown p)) return;
+            int gap = (int)Math.Round(9 * Dpi.At(p.Location) / 96f * Theme.Zoom);
+            m.Left = m.Left + m.Width / 2 >= p.Left + p.Width / 2 ? p.Right + gap : p.Left - gap - m.Width;
+        }
+
+        // a menu Windows put over an auto-hiding taskbar moves off it
+        static void Hold(ToolStripDropDown m)
         {
             try
             {
-                int round = 2; Native.DwmSetWindowAttribute(h, 33, ref round, 4);        // rounded corners
+                var room = WorkAreas.At(new Point(m.Left + m.Width / 2, m.Top + m.Height / 2)).Room;
+                var at = WorkAreas.Inside(m.Bounds, room);
+                if (at.Location != m.Location) m.Location = at.Location;
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+        }
+
+        static void Round(IntPtr h, bool glass)
+        {
+            try
+            {
+                int round = glass ? 1 : 2; Native.DwmSetWindowAttribute(h, 33, ref round, 4);        // rounded corners
                 int dark = Theme.IsLight ? 0 : 1; Native.DwmSetWindowAttribute(h, 20, ref dark, 4);
-                int border = Theme.ColorRef(Theme.Border);
+                int border = glass ? unchecked((int)0xFFFFFFFE) : Theme.ColorRef(Theme.Border);
                 Native.DwmSetWindowAttribute(h, 34, ref border, 4);                      // thin border in our palette
             }
             catch { }
@@ -665,7 +807,7 @@ namespace Echoa
         }
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
-            using (var f = new Font(Theme.IconFont, 9f))
+            using (var f = new Font(Theme.IconFont, Theme.EmPx(e.ToolStrip.Font, e.Graphics.DpiY) * 1.02f, GraphicsUnit.Pixel))
                 Drawn.Glyph(e.Graphics, Theme.GCheck, f, e.ImageRectangle, Theme.AccentText,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }

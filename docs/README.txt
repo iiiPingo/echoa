@@ -1,5 +1,27 @@
-Echoa 1.11.0: volume mixer for the tray (formerly Sip)
+Echoa 1.16.1: volume mixer for the tray (formerly Sip)
 ======================================================
+
+NEW IN 1.16.1 (everything since 1.11.0)
+Flyout
+- New layout. The current output is on top with its battery, volume and apps; the others are in one list below. Click one to switch to it.
+- Drag an app onto an output to play it there, and back again. Its row tells you if the app has to restart first. Right-click > Play on does the same.
+- Right-click an app to pin it to the top. Middle-click the tray icon to mute.
+- App sliders on the current output show how loud each app is right now.
+- Opens above a taskbar that hides itself, on any edge and any screen.
+Look
+- Liquid glass on the flyout, menus and window. Settings > Glass turns it off or changes how clear it is, how it moves and what follows the mouse.
+- OLED is fully black with thin lines. The Light theme is off for now: if you used it, you get Dark.
+- Ctrl +, Ctrl - and Ctrl 0 change the size, and so does dragging the flyout's free corner.
+- Nothing is drawn while nothing moves.
+Window
+- New order: Outputs, Microphones, Apps, Songs, Settings. Own title bar with back and forward (mouse buttons 4 and 5 work too).
+- "When it connects" is one choice for each output: Windows picks, switch to it, or don't switch.
+- Found songs are grouped by day, and a new one opens as a card in the flyout. An optional shortcut finds a song without opening it.
+- Clearer names: two outputs with the same Windows name are told apart. Arabic and Hebrew names read the right way.
+Fixed
+- An app moved to another output and back shows once, in the right place, and keeps its sound.
+- A found song no longer gets lost after one failed request.
+- The glass comes back after sleep, a locked PC or a change of screens.
 
 NEW IN 1.11.0
 - Cleaner device names. Windows' "2- " in front of a name and the "(2- ...)" tacked on the end are hidden. Your own name from the Devices page always wins. Long names end in "..." and show the full name when you point at them.
@@ -114,22 +136,22 @@ by itself the first time it starts, and moves "start with Windows" to Echoa. The
    tray icons in the ^ overflow). It may take a few seconds to move out. If it ever doesn't:
    Settings > Personalization > Taskbar > Other system tray icons > Echoa: On.
    If you hide it yourself later, Echoa respects that.
-3. Echoa has no hotkeys. Everything is a click away.
+3. Everything is a click away. The only shortcut is the optional one for songs (Settings > Song shortcut), off until you set it.
 
 The flyout (click the ring, or Win+B then Enter)
 -------------------------------------------------
 - Now playing (top): cover art, title, artist, previous / play-pause / next for whatever Windows sees playing.
   Turn it off in Settings. Echoa only checks it while the flyout is open.
-- Every output device is a row: name, mute button, slider, and a dot. The filled dot is the default.
+- The current output is on top on its own card. The others are rows below it: name, mute button and slider.
 - Click a device row to make it the Windows default (console, multimedia and communications).
-- The default device's apps sit open under it. Click an app's icon to mute it.
+- The current output's apps sit open under it. Drag one onto another output to play it there. Click an app's icon to mute it.
   White app names are playing right now; grey ones are idle.
 - Other devices stay closed. Their "3 apps" chip opens their apps without switching.
 - Scroll over any slider to nudge it by 2. Scroll over the tray ring to change the default device's volume.
 - A small tick on a device's slider marks its volume limit (when limits are on).
 - Right-click a device: make default, show its apps, play test sound, don't let it take over, hide, device settings.
 - Right-click an app: mute, forget its remembered volume, hide it.
-- Footer (bottom): the mic button mutes or unmutes your default mic (lit up in your accent colour = muted).
+- Footer (bottom): the mic button mutes or unmutes your default mic (red = muted).
   Click the mic's name to pick another mic, or open Microphone settings. Esc or a click outside closes the picker.
   Test shows a live level bar for that mic; talk and it moves. Stop, closing the flyout, or 30 seconds ends it.
   While the test runs Windows shows its "microphone in use" icon, because Echoa is listening to measure
@@ -142,23 +164,18 @@ Space or M mutes, the Menu key opens the right-click menu, Esc closes.
 
 The main window (gear in the flyout, or right-click the ring > Open Echoa)
 -------------------------------------------------------------------------
-Inputs    Your microphones. Click one to make it the default mic, mute button, volume slider.
-Devices   Pick a device on the left, then:
-          - Name in Echoa: your own name for it (leave empty for the Windows name)
-          - Show in the flyout (hide the duplicate XM5 here)
-          - Make it the output when it connects (e.g. the WH-1000XM5)
-          - When it disconnects, switch to: e.g. Speakers
-          - Don't let it take over when it connects (e.g. the SteelSeries)
-          - Volume limit: Echoa keeps it at or below this level (needs "Volume limits" on in Settings)
-          - Play test sound: a short chime on just that device
-          Devices that aren't connected but have settings are listed too, so you can change them any time.
-Apps      Remembered app volumes (Forget) and hidden apps (Show).
-Settings  Simple flyout: shows only the main output and its apps (no other devices, nothing to switch),
-          for anyone who just wants one volume and their apps.
-          Mic controls in the flyout: the footer mic area instead of the logo (on by default).
-          Accent colour (presets or your own; tints the flyout, window, logo, tray ring and mic level bar;
-          the exe icon stays cocoa) and every feature's on/off switch. They take effect right away.
-          Off by default: Volume limits, Gentle ramp-up when switching to headphones.
+Outputs      Pick an output on the left, then:
+             - Name in Echoa: your own name for it (leave empty for the Windows name)
+             - When it connects: Windows picks, Switch to it, or Don't switch
+             - When it disconnects, switch to: another output of your choice
+             - Volume limit: Echoa never lets it get louder than this
+             - Show in the flyout: turn it off for an output you never pick by hand
+             - Play test sound: a short chime on just that output
+             Outputs that aren't connected but have settings are listed too, so you can change them any time.
+Microphones  Click one to make it the default. Mute button and volume slider for each.
+Apps         Remembered volumes, hidden apps and pinned apps.
+Songs        What the song button found, by day. Point at a song for its buttons.
+Settings     Look, glass, size, accent colour and a switch for every feature. Everything takes effect right away.
 
 Notes on how things behave
 --------------------------
@@ -176,8 +193,6 @@ Not in this version
 -------------------
 - Ducking music while someone talks: left for later (doing it properly needs constant level checks).
 - Hearing yourself back through the speakers during the mic test: left out (echo and feedback risk).
-- Hotkeys: none, by choice.
-- Per-app output routing (Stage 3): only if you ask.
 
 Files
 -----

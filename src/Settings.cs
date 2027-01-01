@@ -31,6 +31,9 @@ namespace Echoa
         public bool VolumeMemory = true;
         public bool AppMemory = true;
         public bool ScrollTray = true;
+        public bool MiddleMute = true;   // a middle click on the tray ring mutes
+        public string SongKey = "";      // the song shortcut, "Ctrl+Shift+S"; empty = none
+        public readonly List<string> Pinned = new List<string>();   // exe names pinned to the top, in pin order
         public int ScrollStep = 2;
         public bool BlockSteal = true;
         public bool RulesOn = true;      // auto-switch rules (set per device)
@@ -43,12 +46,20 @@ namespace Echoa
         public bool MicFooter = true;    // mic mute + level test in the flyout footer
         public bool SidebarCollapsed;    // main window's sidebar folded to icons
         public bool ShazamButton = true; // "what song is this?" button in the flyout
+        public bool SongYouTube;         // the service a found song was last opened in (Spotify first)
         public bool JuiceBattery = true; // headphone battery pill from Juice's status.txt (read only)
         public int Zoom = 100;           // text and layout size in percent: 90, 100, 115 or 130 (2.0)
+        // liquid glass, with Refill's names. glasslight: lens or accent (until 1.15 also soft, which is lens now)
+        public bool LiquidGlass = true, GlassReduce, GlassAccent = true, GlassCalm;
+        public int GlassClarity = 62;   // 0 milky .. 100 clear
+        public string GlassLight = "lens";
+        /// <summary>True when the controls changed colour.</summary>
+        public bool ToGlass() => Glass.Set(LiquidGlass, GlassClarity / 100f, GlassReduce, GlassAccent, Glass.ParseLight(GlassLight), GlassCalm);
         public bool SmoothUi = true;     // smooth animations and scrolling (0 = instant, lower CPU)
         public int WinX, WinY, WinW, WinH;   // main window bounds (W/H negative = maximized; 0 = default)
         public readonly Dictionary<string, DevPrefs> Devices = new Dictionary<string, DevPrefs>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, float> AppVolumes = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, string> AppNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // exe -> what it is called, for apps that aren't running
         public readonly Dictionary<string, string> HiddenApps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // exe -> name
         public bool FirstRun;
 
@@ -135,6 +146,7 @@ namespace Echoa
                     string kl = k.ToLowerInvariant();
                     if (kl.StartsWith("dev.")) s.Devices[k.Substring(4)] = ParseDev(v);
                     else if (kl.StartsWith("app.")) { if (float.TryParse(v, NumberStyles.Float, Inv, out float f) && f >= 0 && f <= 1) s.AppVolumes[k.Substring(4)] = f; }
+                    else if (kl.StartsWith("appname.")) s.AppNames[k.Substring(8)] = v;
                     else if (kl.StartsWith("hideapp.")) s.HiddenApps[k.Substring(8)] = v;
                     else switch (kl)
                         {
@@ -153,7 +165,17 @@ namespace Echoa
                             case "micfooter": s.MicFooter = v != "0"; break;
                             case "sidebarcollapsed": s.SidebarCollapsed = v == "1"; break;
                             case "shazambutton": s.ShazamButton = v != "0"; break;
+                            case "songservice": s.SongYouTube = v == "youtube"; break;
+                            case "middlemute": s.MiddleMute = v != "0"; break;
+                            case "songkey": s.SongKey = v; break;
+                            case "pinned": foreach (var exe in v.Split('|')) if (exe.Trim().Length > 0) s.Pinned.Add(exe.Trim()); break;
                             case "juicebattery": s.JuiceBattery = v != "0"; break;
+                            case "glass": s.LiquidGlass = v != "0"; break;
+                            case "glassclarity": if (int.TryParse(v, out int gc)) s.GlassClarity = Math.Max(0, Math.Min(100, gc)); break;
+                            case "glassreduce": s.GlassReduce = v == "1"; break;
+                            case "glassaccent": s.GlassAccent = v != "0"; break;
+                            case "glasslight": s.GlassLight = v == "accent" ? v : "lens"; break;
+                            case "glasscalm": s.GlassCalm = v == "1"; break;
                             case "smoothui": s.SmoothUi = v != "0"; break;
                             case "zoom": if (int.TryParse(v, out int zm)) s.Zoom = Echoa.Theme.SnapZoom(zm); break;
                             case "window":
@@ -218,6 +240,16 @@ namespace Echoa
                 "zoom=" + Zoom,
                 "window=" + WinX + "," + WinY + "," + WinW + "," + WinH,
             };
+            if (!LiquidGlass) l.Add("glass=0");
+            if (GlassClarity != 62) l.Add("glassclarity=" + GlassClarity);
+            if (GlassReduce) l.Add("glassreduce=1");
+            if (!GlassAccent) l.Add("glassaccent=0");
+            if (GlassLight != "lens") l.Add("glasslight=" + GlassLight);
+            if (GlassCalm) l.Add("glasscalm=1");
+            if (SongYouTube) l.Add("songservice=youtube");
+            if (!MiddleMute) l.Add("middlemute=0");
+            if (SongKey.Length > 0) l.Add("songkey=" + SongKey);
+            if (Pinned.Count > 0) l.Add("pinned=" + string.Join("|", Pinned));
             foreach (var kv in Devices.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
             {
                 var p = kv.Value;
@@ -228,6 +260,7 @@ namespace Echoa
             }
             foreach (var kv in AppVolumes.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
                 l.Add("app." + kv.Key + "=" + kv.Value.ToString("0.###", Inv));
+            foreach (var kv in AppNames.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)) l.Add("appname." + kv.Key + "=" + kv.Value);
             foreach (var kv in HiddenApps.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
                 l.Add("hideapp." + kv.Key + "=" + Clean(kv.Value));
             return l.ToArray();

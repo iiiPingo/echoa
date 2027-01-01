@@ -9,6 +9,7 @@ namespace Echoa
     {
         public string Title = "", Artist = "", App = "";
         public bool Playing;
+        public bool ArtWaiting;             // no cover yet, but it is asked for once more in a moment
         public System.Drawing.Bitmap Art;   // album / video cover, square, null if none
     }
 
@@ -262,7 +263,7 @@ namespace Echoa
                             artAt = DateTime.UtcNow;
                             try { var b = ReadArt(props); if (b != null) art = b; } catch (Exception ex) { Log.Crash(ex); }
                         }
-                        np.Art = art;
+                        np.Art = art; np.ArtWaiting = art == null && artTries < 2;
                         Rel(props);
                     }
                 }

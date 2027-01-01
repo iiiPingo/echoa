@@ -7,6 +7,7 @@ namespace Echoa
 {
     static class Native
     {
+        [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         public static readonly int WM_SHOWSIP = RegisterWindowMessage("Echoa.Show.v1");
         public static readonly int WM_EXITECHOA = RegisterWindowMessage("Echoa.Exit.v1");   // "Echoa.exe --exit" (Minibar's Stop / updates)
         public static readonly int WM_TASKBARCREATED = RegisterWindowMessage("TaskbarCreated");

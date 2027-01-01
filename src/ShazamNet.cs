@@ -22,6 +22,12 @@ namespace Echoa
         public string SpotifyUrl => Spotify.Length > 0 ? Spotify : "https://open.spotify.com/search/" + Uri.EscapeDataString(Query);
     }
 
+    // Shazam said 429: asked too often
+    sealed class ShazamBusyException : WebException
+    {
+        public ShazamBusyException() : base("song button: Shazam is busy (429)") { }
+    }
+
     // Asks Shazam's servers about a signature, the way SongRec does (fingerprinting/communication.rs).
     // This is Shazam's unofficial endpoint: it can stop working whenever Shazam changes it.
     static class ShazamClient
@@ -59,7 +65,7 @@ namespace Echoa
         }
 
         // null = no match. Throws on network or server trouble. 'started' receives the request so it can be aborted.
-        public static ShazamFind Recognize(ShazamSignature sig, Action<WebRequest> started)
+        public static ShazamFind Recognize(ShazamSignature sig, int limitMs, Action<WebRequest> started)
         {
             EnsureTls12();
             long now = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
@@ -68,8 +74,8 @@ namespace Echoa
             req.ContentType = "application/json";
             lock (rnd) req.UserAgent = Agents[rnd.Next(Agents.Length)];
             req.Headers["Content-Language"] = "en_US";
-            req.Timeout = TimeoutMs;
-            req.ReadWriteTimeout = TimeoutMs;
+            req.Timeout = limitMs;
+            req.ReadWriteTimeout = limitMs;
             req.ProtocolVersion = HttpVersion.Version11;
             req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             started?.Invoke(req);
@@ -77,18 +83,22 @@ namespace Echoa
             req.ContentLength = body.Length;
             string json;
             // one deadline for the whole request (Timeout alone counts each step, and not DNS)
-            using (Deadline(req))
+            using (Deadline(req, limitMs))
             {
-                using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
-                using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var rs = resp.GetResponseStream())
-                    json = ReadAll(rs, 4 * 1024 * 1024);
+                try
+                {
+                    using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var rs = resp.GetResponseStream())
+                        json = ReadAll(rs, 4 * 1024 * 1024);
+                }
+                catch (WebException ex) when (ex.Response is HttpWebResponse r && (int)r.StatusCode == 429) { throw new ShazamBusyException(); }
             }
             return Parse(json);
         }
 
-        static IDisposable Deadline(WebRequest req) =>
-            new System.Threading.Timer(_ => { try { req.Abort(); } catch { } }, null, TimeoutMs, System.Threading.Timeout.Infinite);
+        static IDisposable Deadline(WebRequest req, int ms) =>
+            new System.Threading.Timer(_ => { try { req.Abort(); } catch { } }, null, ms, System.Threading.Timeout.Infinite);
 
         static string ReadAll(Stream s, int max)
         {
@@ -203,7 +213,7 @@ namespace Echoa
             lock (rnd) req.UserAgent = Agents[rnd.Next(Agents.Length)];
             started?.Invoke(req);
             byte[] data;
-            using (Deadline(req))
+            using (Deadline(req, TimeoutMs))
             using (var resp = (HttpWebResponse)req.GetResponse())
             using (var rs = resp.GetResponseStream())
             {

@@ -35,7 +35,7 @@ namespace Echoa
             T("juice: fresh, stale, missing and not-running files", JuiceLiveFiles);
             UI("juice: a rewritten status.txt reaches Echoa through the watcher", JuiceLiveWatcher);
             T("juice: setting is on by default and round-trips", JuiceSetting);
-            UI("juice: the pill sits left of the chip, the name leaves room, the colours follow 25 and 15", JuicePillLayout);
+            UI("juice: the battery sits under the name and left of the apps, the colours follow 25 and 15", JuicePillLayout);
 
             UI("handles: opening and closing the flyout and the window 50 times leaves GDI and USER handles flat", HandlesFlat);
 
@@ -102,7 +102,7 @@ namespace Echoa
             Names.Apply(l, id => id == "id1" ? "Desk" : "");
             Check(l[0].Id == "id0" && l[1].Id == "id1", "ids");
             Check(l[0].Name == "Speakers" && l[0].WinName == "2- Speakers", l[0].Name + " / " + l[0].WinName);
-            Check(l[0].Sub == "Realtek(R) Audio" && l[0].WinSub == "2- Realtek(R) Audio", "sub cleaned, Windows' kept: " + l[0].Sub);
+            Check(l[0].Sub == "Realtek" && l[0].WinSub == "2- Realtek(R) Audio", "sub cleaned, Windows' kept: " + l[0].Sub);
             Check(l[1].Name == "Desk" && l[1].WinName == "Headphones", "rename shown, Windows' name kept");
             // a second pass (every snapshot) gives the same answer
             Names.Apply(l, id => id == "id1" ? "Desk" : "");
@@ -156,14 +156,14 @@ namespace Echoa
             {
                 var rows = (IList)G(p, "rows");
                 object row = null;
-                foreach (var r in rows) if (((DevSnap)G(r, "D")).Id == "B") row = r;
+                foreach (var r in rows) if (((DevSnap)G(r, "D"))?.Id == "B") row = r;
                 Check(row != null, "row for B");
                 var nr = (Rectangle)C(p, "DeviceNameRect", row);
                 string t = (string)CallNameTip(p, new Point(nr.X + 4, nr.Y + nr.Height / 2))[0];
                 Check(t == LongName, "tip for the long name: " + t);
                 // a short name never gets one
                 object rowA = null;
-                foreach (var r in rows) if (((DevSnap)G(r, "D")).Id == "A") rowA = r;
+                foreach (var r in rows) if (((DevSnap)G(r, "D"))?.Id == "A" && (int)G(r, "K") == 0) rowA = r;
                 var na = (Rectangle)C(p, "DeviceNameRect", rowA);
                 Check((string)CallNameTip(p, new Point(na.X + 4, na.Y + na.Height / 2))[0] == null, "no tip for a short name");
                 // and none when the pointer is elsewhere
@@ -392,10 +392,8 @@ namespace Echoa
                     Check(rr.Contains(batt), d.Id + " pill inside the row");
                     var chip = (Rectangle)G(r, "Chip");
                     if (!chip.IsEmpty) Check(batt.Right <= chip.X, d.Id + " pill left of the chip");
-                    var fold = (Rectangle)G(r, "Fold");
-                    if (!fold.IsEmpty) Check(batt.Right <= fold.X, d.Id + " pill left of the fold arrow");
                     var nr = (Rectangle)C(p, "DeviceNameRect", r);
-                    Check(nr.Right <= batt.X, d.Id + " name ends before the pill");
+                    Check(!nr.IntersectsWith(batt), d.Id + " the battery sits under the name");
                 }
                 // it paints without trouble in every theme
                 foreach (ThemeMode m in Enum.GetValues(typeof(ThemeMode)))
@@ -462,7 +460,8 @@ namespace Echoa
             public bool FailGet, FailSet;
             public int Gets, Sets;
             public string Get(uint pid) { Gets++; if (FailGet) throw new InvalidOperationException("get failed"); return Map.TryGetValue(pid, out var v) ? v : null; }
-            public void Set(uint pid, string id) { Sets++; if (FailSet) throw new InvalidOperationException("set failed"); if (id == null) Map.Remove(pid); else Map[pid] = id; }
+            public uint Gone;
+            public void Set(uint pid, string id) { Sets++; if (pid == Gone && Gone != 0) throw new ArgumentException(); if (FailSet) throw new InvalidOperationException("set failed"); if (id == null) Map.Remove(pid); else Map[pid] = id; }
         }
 
         static void OutputUnsupported()
@@ -480,6 +479,11 @@ namespace Echoa
             var ao2 = new AppOutput(() => fb, m => logs++);
             ao2.Init();
             Check(!ao2.Supported && logs == 2, "probe failure hides it: " + logs);
+            // a process that ended meanwhile is no reason to give up on the others
+            var fb3 = new FakeBackend { Gone = 5 };
+            var ao4 = new AppOutput(() => fb3, m => logs++);
+            ao4.Init();
+            Check(ao4.Move(new[] { 4, 5, 6 }, "d") && ao4.Supported && ao4.Current(4) == "d" && ao4.Current(6) == "d" && logs == 2, "one dead process stopped the move");
             // nothing opens, nothing is asked
             var ao3 = new AppOutput(() => null, m => logs++);
             ao3.Init();

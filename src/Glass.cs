@@ -78,10 +78,10 @@ namespace Echoa
         static readonly object canvasLock = new object();
         public static int CanvasBuildsForTest;
 
-        static long CanvasKey(Size z) => ((long)z.Width << 40) ^ ((long)z.Height << 20) ^ ((long)Mode << 60) ^ (uint)Accent.ToArgb();
+        internal static long CanvasKey(Size z) => ((long)z.Width << 40) ^ ((long)z.Height << 20) ^ ((long)Mode << 60) ^ (uint)Accent.ToArgb();
 
         // draws the page picture for a window of this size into r, as if the window's (0,0) sat at origin
-        public static void DrawCanvas(Graphics g, Size window, Rectangle r, Point origin)
+        public static void DrawCanvas(Graphics g, Size window, Rectangle r, Point origin, float alpha = 1f)
         {
             if (r.Width <= 0 || r.Height <= 0) return;
             window = new Size(Math.Max(1, window.Width), Math.Max(1, window.Height));
@@ -106,10 +106,19 @@ namespace Echoa
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
                 g.CompositingMode = CompositingMode.SourceCopy;
-                g.DrawImage(bmp, new Rectangle(inside.X - origin.X, inside.Y - origin.Y, inside.Width, inside.Height), inside, GraphicsUnit.Pixel);
+                var to = new Rectangle(inside.X - origin.X, inside.Y - origin.Y, inside.Width, inside.Height);
+                if (alpha >= 1f) g.DrawImage(bmp, to, inside, GraphicsUnit.Pixel);
+                else   // laid over what is there: a list that fades out into the page
+                {
+                    g.CompositingMode = CompositingMode.SourceOver;
+                    canvasFade.SetColorMatrix(new ColorMatrix { Matrix33 = Math.Max(0f, alpha) });
+                    g.DrawImage(bmp, to, inside.X, inside.Y, inside.Width, inside.Height, GraphicsUnit.Pixel, canvasFade);
+                }
                 g.InterpolationMode = im; g.PixelOffsetMode = po; g.CompositingMode = cm;
             }
         }
+
+        static readonly ImageAttributes canvasFade = new ImageAttributes();
 
         static Bitmap BuildCanvas(Size z)
         {
@@ -196,6 +205,7 @@ namespace Echoa
                 var o = Origin(c, out var top);
                 var size = top is Form f ? f.ClientSize : top.Size;
                 DrawCanvas(g, size, area, o);
+                if (GlassHost.Shows(top)) return true;
                 if (top is MainWindow mw && o.X < mw.NavShadeWidth)   // a control in the side menu: the menu's shade too
                     using (var nb = new SolidBrush(Glass(P.Nav))) g.FillRectangle(nb, area);
                 var glass = Glass(key);
@@ -212,7 +222,9 @@ namespace Echoa
         // the whole background of an owner-drawn control: its surface, or its plain colour
         public static void Back(Graphics g, Control c)
         {
+            if (Glaze.On) return;
             var r = new Rectangle(0, 0, c.Width, c.Height);
+            if (GlassHost.Shows(c)) { Backdrop(g, c, Bg, r); return; }
             if (!Backdrop(g, c, r)) g.Clear(c.BackColor);
         }
 
@@ -220,7 +232,7 @@ namespace Echoa
         // the edge round a raised surface: brighter along the top, as if lit from above
         public static void Lit(Graphics g, RectangleF r, float rad, float scale, float strength = 1f)
         {
-            if (r.Width < 2 || r.Height < 2 || strength <= 0.01f) return;
+            if (Glaze.On || r.Width < 2 || r.Height < 2 || strength <= 0.01f) return;
             var e = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
             Color a = Color.FromArgb((int)(P.EdgeTop.A * Math.Min(1f, strength)), P.EdgeTop), b = Color.FromArgb((int)(P.EdgeBottom.A * Math.Min(1f, strength)), P.EdgeBottom);
             using (var p = Round(e, rad))
@@ -240,6 +252,7 @@ namespace Echoa
         public static void Well(Graphics g, RectangleF r, float rad, float scale)
         {
             if (r.Width < 1 || r.Height < 1) return;
+            if (Glaze.On) { Glaze.Control(r, rad); return; }
             using (var p = Round(r, rad)) g.FillPath(Surface.Brush(P.Well), p);
             var e = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
             using (var p = Round(e, rad))
@@ -251,6 +264,7 @@ namespace Echoa
         // a soft light round a shape, drawn behind it (the chosen page's bar, hovered primaries, the default device)
         public static void Halo(Graphics g, RectangleF r, float rad, Color c, float spread, int alpha)
         {
+            if (Glaze.On) return;
             for (int i = 3; i >= 1; i--)
             {
                 float d = spread * i / 3f;
@@ -264,10 +278,12 @@ namespace Echoa
     class SLabel : Label
     {
         public SLabel() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true); }
-        protected override void OnPaintBackground(PaintEventArgs e) { if (!Theme.Backdrop(e.Graphics, this, ClientRectangle)) base.OnPaintBackground(e); }
+        protected override void OnPaintBackground(PaintEventArgs e) { if (!Theme.Backdrop(e.Graphics, this, GlassHost.Shows(this) ? Theme.Bg : BackColor, ClientRectangle)) base.OnPaintBackground(e); }
         // middle-aligned captions are centred by their capitals, like every other centred line (Ux.Text)
+        protected override void OnInvalidated(InvalidateEventArgs e) { base.OnInvalidated(e); GlassHost.Wake(this); }
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (GlassHost.Shows(this)) return;
             TextFormatFlags h;
             switch (TextAlign)
             {
@@ -285,7 +301,7 @@ namespace Echoa
     class SPanel : Panel
     {
         public SPanel() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); }
-        protected override void OnPaintBackground(PaintEventArgs e) { if (!Theme.Backdrop(e.Graphics, this, ClientRectangle)) base.OnPaintBackground(e); }
+        protected override void OnPaintBackground(PaintEventArgs e) { if (!Theme.Backdrop(e.Graphics, this, GlassHost.Shows(this) ? Theme.Bg : BackColor, ClientRectangle)) base.OnPaintBackground(e); }
     }
 
     // a settings card: a pane of glass in the page's column; its controls sit on it (BackColor = Theme.Card)
@@ -304,6 +320,7 @@ namespace Echoa
             var g = e.Graphics;
             // the page behind the card's rounded corners, then the glass and its lit edge
             if (Parent == null || !Theme.Backdrop(g, this, Parent.BackColor, ClientRectangle)) g.Clear(Parent?.BackColor ?? Theme.Bg);
+            if (GlassHost.Shows(this)) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(0, 0, Width, Height);
             Theme.Fill(g, r, BackColor, Radius);

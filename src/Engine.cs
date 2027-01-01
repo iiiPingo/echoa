@@ -175,6 +175,7 @@ namespace Echoa
 
         void Shutdown()
         {
+            try { meterTimer?.Dispose(); meterTimer = null; } catch { }
             try { StopListenNow(); } catch { }
             try { if (en != null && nc != null) en.UnregisterEndpointNotificationCallback(nc); } catch { }
             foreach (var d in devs.Values) d.Close();
@@ -236,9 +237,12 @@ namespace Echoa
         void ForApp(string devId, string key, Action<Sess> f)
         {
             if (!devs.TryGetValue(devId, out var d)) return;
-            foreach (var s in d.Sessions.Values)
-                if (s.Info.Key == key && s.V != null)
-                    try { f(s); } catch (Exception ex) when (IsGone(ex)) { MarkSessions(devId); }
+            // a moved app that is still silent has its row on the new output and its sessions on the old one
+            var on = d.Sessions.Values.Any(s => s.Info.Key == key) ? new[] { d } : devs.Values.ToArray();
+            foreach (var o in on)
+                foreach (var s in o.Sessions.Values)
+                    if (s.Info.Key == key && s.V != null)
+                        try { f(s); } catch (Exception ex) when (IsGone(ex)) { MarkSessions(o.Id); }
         }
 
         static bool IsGone(Exception ex) => ex is COMException || ex is InvalidComObjectException || ex is InvalidCastException;
@@ -285,10 +289,11 @@ namespace Echoa
                     if (coll.Item(i, out var md) != 0 || md == null) continue;
                     if (md.GetId(out var id) != 0 || id == null) continue;
                     seen.Add(id);
-                    if (devs.ContainsKey(id)) continue;
+                    if (devs.TryGetValue(id, out var known)) { known.Order = i; continue; }
                     var d = new Dev(this, id, md);
                     try { d.Open(); }
                     catch (Exception ex) { Log.Crash(ex); d.Close(); continue; }
+                    d.Order = i;
                     devs[id] = d;
                     SyncSessions(d, true);
                     if (!initial) Connected(d);
@@ -528,20 +533,55 @@ namespace Echoa
             }
             if (apps.TryGetValue(key, out var info)) return info;
             info = new AppInfo { Key = key, Exe = exe };
-            string dn = null;
-            try { c.GetDisplayName(out dn); } catch { }
-            if (!string.IsNullOrWhiteSpace(dn) && !dn.StartsWith("@")) info.Name = dn.Trim();
-            if (info.Name == null && path != null)
-                try
-                {
-                    var fd = FileVersionInfo.GetVersionInfo(path).FileDescription?.Trim();
-                    if (!string.IsNullOrEmpty(fd) && fd.Length <= 40) info.Name = fd;
-                }
-                catch { }
-            if (info.Name == null) info.Name = Path.GetFileNameWithoutExtension(exe);
+            // the name a sound session gives itself is often the title of what it plays, so it is not asked
+            string fd = null, pr = null;
+            if (path != null) try { var v = FileVersionInfo.GetVersionInfo(path); fd = v.FileDescription; pr = v.ProductName; } catch { }
+            info.Name = AppNames.Pick(path ?? exe, fd, pr);
             if (path != null) info.Icon = Icons.FromExe(path, IconPx);
             apps[key] = info;
             return info;
+        }
+
+        // ------------------------------------------------------------ live levels of the current output's apps, only while the flyout is open
+        public Action<Dictionary<string, float>> Levels;   // on the UI thread: app key -> peak 0..1
+        Timer meterTimer;
+        int meterBusy, meterQuiet;
+
+        public void SetMeter(bool on) => Post(() =>
+        {
+            if (on == (meterTimer != null)) return;
+            try { meterTimer?.Dispose(); } catch { }
+            meterTimer = null;
+            meterQuiet = 0;
+            Interlocked.Exchange(ref meterBusy, 0);
+            // one reading waits at a time, so a slow moment never piles them up
+            if (on) meterTimer = new Timer(_ => { if (Interlocked.Exchange(ref meterBusy, 1) == 0) Post(ReadLevels); }, null, 0, 33);
+        });
+
+        void ReadLevels()
+        {
+            try
+            {
+                if (meterTimer == null || Levels == null) return;
+                var all = new Dictionary<string, float>();
+                float most = 0;
+                if (defaultId != null && devs.TryGetValue(defaultId, out var d))
+                    foreach (var s in d.Sessions.Values)
+                        try
+                        {
+                            if (s.M == null && !s.NoMeter) { s.M = s.C as IAudioMeterInformation; s.NoMeter = s.M == null; }
+                            if (s.M == null || s.M.GetPeakValue(out float p) < 0) continue;
+                            if (p > most) most = p;
+                            if (!all.TryGetValue(s.Info.Key, out float was) || p > was) all[s.Info.Key] = p;
+                        }
+                        catch (Exception ex) when (IsGone(ex)) { s.M = null; s.NoMeter = true; }
+                // in silence the bars get a moment to fall, then nothing is sent until there is sound again
+                meterQuiet = most > 0.0005f ? 0 : Math.Min(meterQuiet + 1, 1000);
+                if (meterQuiet > 30) return;
+                var tell = Levels;
+                ToUi(() => tell(all));
+            }
+            finally { Interlocked.Exchange(ref meterBusy, 0); }
         }
 
         // ------------------------------------------------------------ publishing
@@ -578,10 +618,11 @@ namespace Echoa
 
         void Publish()
         {
+            SettleRoutes();
             var snap = new Snapshot { DefaultId = defaultId };
-            foreach (var d in devs.Values)
+            foreach (var d in devs.Values.OrderBy(x => x.Order))
             {
-                var ds = new DevSnap { Id = d.Id, Name = d.Name, Sub = d.Sub, FormFactor = d.FormFactor, Bluetooth = d.Bluetooth };
+                var ds = new DevSnap { Id = d.Id, Name = d.Name, Sub = d.Sub, Desc = d.Desc, Iface = d.Iface, FormFactor = d.FormFactor, Bluetooth = d.Bluetooth };
                 ReadVolume(d, ds);
                 foreach (var g in d.Sessions.Values.GroupBy(s => s.Info.Key))
                 {
@@ -603,14 +644,18 @@ namespace Echoa
                         ds.Apps.Add(a);
                     }
                 }
-                ds.Apps.Sort((x, y) => x.System != y.System ? (x.System ? 1 : -1) : string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase));
                 snap.Devices.Add(ds);
             }
-            snap.Devices.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase));
+            AppRows.OneEach(snap, k => routes.TryGetValue(k, out var r) && r.Heading ? r.To ?? defaultId : null);
+            foreach (var d in snap.Devices)
+            {
+                d.Apps.Sort((x, y) => x.System != y.System ? (x.System ? 1 : -1) : string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase));
+                foreach (var a in d.Apps) if (routes.TryGetValue(a.Key, out var r)) a.Note = r.Note;
+            }
             snap.DefaultInputId = defaultInId;
             foreach (var d in ins.Values)
             {
-                var ds = new DevSnap { Id = d.Id, Name = d.Name, Sub = d.Sub, FormFactor = d.FormFactor, Bluetooth = d.Bluetooth, Input = true };
+                var ds = new DevSnap { Id = d.Id, Name = d.Name, Sub = d.Sub, Desc = d.Desc, Iface = d.Iface, FormFactor = d.FormFactor, Bluetooth = d.Bluetooth, Input = true };
                 ReadVolume(d, ds);
                 snap.Inputs.Add(ds);
             }
@@ -626,17 +671,103 @@ namespace Echoa
             return o;
         }
 
-        // move every process of an app to a device (null = back to Default), then show it
+        // ------------------------------------------------------------ moving an app
+        // Taking an app's output away does not move the sound it has open, naming one does. So "follow the current output" names
+        // that output first and takes the name away once the sound has arrived. A browser starts new processes and sessions
+        // seconds later, so the move is looked after for a while; what the rows show is only what Windows answers.
+        class Route
+        {
+            public string Key, To;          // To: null = follow the current output
+            public bool Heading = true;     // the row stands on the new output already
+            public bool Played;             // it was playing when it was moved, so silence afterwards means something
+            public int Step;
+            public bool Cleared;
+            public string Note;
+            public Timer Timer;
+        }
+        readonly Dictionary<string, Route> routes = new Dictionary<string, Route>();
+        static readonly int[] RouteSteps = { 300, 700, 1200, 2000, 4000 };      // ms between the looks; the third one is past 2 s
+        public const string RestartNote = "Restart the app to hear it here", SonarNote = "Sonar keeps it here";
+
+        // null = back to the current output; shown at once
         public void SetAppOutput(string appKey, string deviceId) => Post(() =>
+        {
+            if (!devs.Values.Any(d => d.Sessions.Values.Any(s => s.Info.Key == appKey))) return;
+            if (routes.TryGetValue(appKey, out var old)) old.Timer?.Dispose();
+            var r = new Route { Key = appKey, To = deviceId, Played = PlayingOn(appKey, null) };
+            string first = deviceId ?? defaultId;
+            var pids = PidsOf(appKey);
+            if (!Out.Move(pids, first)) { routes.Remove(appKey); Publish(); return; }
+            foreach (var pid in pids) outCache[pid] = deviceId ?? "";
+            routes[appKey] = r;
+            r.Timer = new Timer(_ => Post(() => RouteStep(r)), null, RouteSteps[0], Timeout.Infinite);
+            Publish();
+        });
+
+        void RouteStep(Route r)
+        {
+            if (!routes.TryGetValue(r.Key, out var now) || now != r) return;
+            string to = r.To ?? defaultId;
+            var pids = PidsOf(r.Key);
+            bool here = PlayingOn(r.Key, to), end = r.Step >= RouteSteps.Length - 1;
+            if (r.To == null && !r.Cleared && (here || !r.Played || end)) r.Cleared = r.Step > 0 && Out.Move(pids, null);
+            else
+            {
+                string want = r.To == null && r.Cleared ? null : to;
+                var off = pids.Where(p => !string.Equals(Out.Current(p), want, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (off.Count > 0) Out.Move(off, want);
+            }
+            foreach (var p in pids) outCache[p] = r.To == null ? "" : Out.Current(p) ?? "";
+            if (here || r.Step >= 2) r.Heading = false;
+            if (here) r.Note = null;
+            else if (r.Played && r.Step >= 2)
+            {
+                // Sonar sends apps to its own outputs by itself; that is not argued with, only said
+                bool sonar = devs.Values.Any(d => d.Id != to && (d.Desc + d.Iface).IndexOf("Sonar", StringComparison.OrdinalIgnoreCase) >= 0 && PlayingOn(r.Key, d.Id));
+                r.Note = sonar ? SonarNote : RestartNote;
+                if (!sonar) r.Heading = true;       // the hint belongs on the output it was moved to
+            }
+            r.Step++;
+            if (r.Step < RouteSteps.Length) r.Timer.Change(RouteSteps[r.Step], Timeout.Infinite);
+            else { r.Timer.Dispose(); r.Timer = null; if (r.Note == null) routes.Remove(r.Key); }
+            Publish();
+        }
+
+        // a note goes as soon as the app is heard where it belongs, or is gone
+        void SettleRoutes()
+        {
+            foreach (var r in routes.Values.ToList())
+            {
+                if (r.Note == null) continue;
+                bool gone = !devs.Values.Any(d => d.Sessions.Values.Any(s => s.Info.Key == r.Key));
+                if (!gone && !PlayingOn(r.Key, r.To ?? defaultId)) continue;
+                r.Note = null; r.Heading = false;
+                if (r.Timer == null) routes.Remove(r.Key);
+            }
+        }
+
+        bool PlayingOn(string key, string devId)
+        {
+            foreach (var d in devs.Values)
+                if (devId == null || string.Equals(d.Id, devId, StringComparison.OrdinalIgnoreCase))
+                    foreach (var s in d.Sessions.Values)
+                        if (s.Info.Key == key) try { if (s.C.GetState(out var st) >= 0 && st == SessionState.Active) return true; } catch (Exception ex) when (IsGone(ex)) { }
+            return false;
+        }
+
+        // the processes that have sound, and every other one of the same program
+        List<int> PidsOf(string key)
         {
             var pids = new List<int>();
             foreach (var d in devs.Values)
                 foreach (var s in d.Sessions.Values)
-                    if (s.Info.Key == appKey && s.Pid > 0 && !pids.Contains(s.Pid)) pids.Add(s.Pid);
-            if (pids.Count == 0) return;
-            if (Out.Move(pids, deviceId)) foreach (var pid in pids) outCache[pid] = deviceId ?? "";
-            Publish();
-        });
+                    if (s.Info.Key == key && s.Pid > 0 && !pids.Contains(s.Pid) && Native.ProcessAlive(s.Pid)) pids.Add(s.Pid);
+            if (key.StartsWith("exe:")) return pids;
+            foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(key)))
+                using (p)
+                    if (!pids.Contains(p.Id) && string.Equals(Native.ProcessPath(p.Id), key, StringComparison.OrdinalIgnoreCase)) pids.Add(p.Id);
+            return pids;
+        }
 
         // a failed read leaves VolKnown false, so a made-up 0 is never shown or remembered
         static void ReadVolume(Dev d, DevSnap ds)
@@ -663,6 +794,8 @@ namespace Echoa
             public string Iid;
             public IAudioSessionControl2 C;
             public ISimpleAudioVolume V;
+            public IAudioMeterInformation M;
+            public bool NoMeter;
             public SessEvents Ev;
             public int Pid;
             public AppInfo Info;
@@ -673,7 +806,7 @@ namespace Echoa
             public void Close()
             {
                 try { if (Ev != null) C.UnregisterAudioSessionNotification(Ev); } catch { }
-                Ev = null;
+                Ev = null; M = null; NoMeter = true;
             }
         }
 
@@ -686,7 +819,8 @@ namespace Echoa
             public IAudioSessionManager2 Sm;
             EpCallback cb;
             SessNotify sn;
-            public string Name = "", Sub = "";
+            public string Name = "", Sub = "", Desc, Iface;
+            public int Order;            // its place in Windows' own list
             public int FormFactor = 10;
             public bool Bluetooth;
             public readonly Dictionary<string, Sess> Sessions = new Dictionary<string, Sess>();
@@ -724,11 +858,13 @@ namespace Echoa
                 {
                     string friendly = Str(ps, Keys.FriendlyName), desc = Str(ps, Keys.DeviceDesc), iface = Str(ps, Keys.InterfaceName);
                     Names.Split(friendly, desc, iface, out Name, out Sub);
+                    Desc = desc; Iface = iface;
                     int ff = Int(ps, Keys.FormFactor);
                     if (ff >= 0) FormFactor = ff;
                     string parent = (Str(ps, Keys.ParentId) ?? "") + " " + (Str(ps, Keys.EnumeratorName) ?? "");
                     Bluetooth = parent.IndexOf("BTH", StringComparison.OrdinalIgnoreCase) >= 0
-                        || (friendly ?? "").IndexOf("Hands-Free", StringComparison.OrdinalIgnoreCase) >= 0;
+                        || (friendly ?? "").IndexOf("Hands-Free", StringComparison.OrdinalIgnoreCase) >= 0
+                        || (iface ?? "").IndexOf("Bluetooth", StringComparison.OrdinalIgnoreCase) >= 0;   // LE Audio: "AMD Bluetooth Render Audio Device"
                 }
                 finally { try { Marshal.ReleaseComObject(ps); } catch { } }
             }
