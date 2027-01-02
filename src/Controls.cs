@@ -645,6 +645,33 @@ namespace Echoa
         }
 
         public void SetItems(List<Item> list) { items = list; if (focus >= list.Count) focus = list.Count - 1; sc.Fit(); Invalidate(); }
+
+        // updates icon and/or title in place without changing row order or scroll position; fades newly arrived icons in softly
+        public void UpdateApp(string exe, Bitmap icon, string title)
+        {
+            if (string.IsNullOrEmpty(exe)) return;
+            bool changed = false;
+            foreach (var it in items)
+            {
+                if (!string.Equals(it.Exe, exe, StringComparison.OrdinalIgnoreCase)) continue;
+                if (icon != null && !ReferenceEquals(it.Icon, icon))
+                {
+                    if (it.Icon == null)
+                    {
+                        if (GlassHost.Shows(this)) Glaze.StartFrom(this, "ic:" + it.Exe, 0f);
+                        else Motion.StartTween(this, "ic:" + it.Exe, 0f, 1f, 180f);
+                    }
+                    it.Icon = icon;
+                    changed = true;
+                }
+                if (!string.IsNullOrEmpty(title) && !string.Equals(it.Title, title, StringComparison.Ordinal))
+                {
+                    it.Title = title;
+                    changed = true;
+                }
+            }
+            if (changed) Invalidate();
+        }
         int MaxScroll => Math.Max(0, items.Count * RowH - Height);
 
         Rectangle RowRect(int i) => new Rectangle(0, i * RowH - scroll, Width - S(8), RowH - S(4));
@@ -681,9 +708,35 @@ namespace Echoa
                 bool held = Ring && i == focus, shown = i == hover || held;
                 if (held) Surface.DrawFocusRing(g, Rectangle.Inflate(r, -S(2), -S(2)), S(13), s, 1f);
                 int x = r.X + S(14);
-                if (it.Icon == null) { LetterTile(g, it.Title, new Rectangle(x, r.Y + (r.Height - S(22)) / 2, S(22), S(22))); x += S(34); }
-                else if (Glaze.On) { Glaze.Image(it.Icon, new Rectangle(x, r.Y + (r.Height - S(22)) / 2, S(22), S(22)), 0); x += S(34); }
-                else { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(it.Icon, new Rectangle(x, r.Y + (r.Height - S(22)) / 2, S(22), S(22))); x += S(34); }
+                var ir = new Rectangle(x, r.Y + (r.Height - S(22)) / 2, S(22), S(22));
+                if (it.Icon == null) { LetterTile(g, it.Title, ir); x += S(34); }
+                else if (Glaze.On)
+                {
+                    float ia = string.IsNullOrEmpty(it.Exe) ? 1f : Motion.Clamp01(Glaze.S(this, "ic:" + it.Exe, 1f, 16f, 1f));
+                    if (ia < 0.99f) using (Glaze.At(0, 0, 1f - ia)) LetterTile(g, it.Title, ir);
+                    Glaze.Image(it.Icon, ir, 0, ia);
+                    x += S(34);
+                }
+                else
+                {
+                    float ia = string.IsNullOrEmpty(it.Exe) ? 1f : Motion.Tween(this, "ic:" + it.Exe, 1f, 180f);
+                    if (ia < 0.99f)
+                    {
+                        LetterTile(g, it.Title, ir);
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        using (var attr = new System.Drawing.Imaging.ImageAttributes())
+                        {
+                            attr.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = ia });
+                            g.DrawImage(it.Icon, ir, 0, 0, it.Icon.Width, it.Icon.Height, GraphicsUnit.Pixel, attr);
+                        }
+                    }
+                    else
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(it.Icon, ir);
+                    }
+                    x += S(34);
+                }
                 var ar = ActionRect(i);
                 int right = ar.X - S(10);
                 if (it.Value != null)
@@ -771,7 +824,7 @@ namespace Echoa
         }
         protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); sc.Wheel(e.Delta, RowH); }
         protected override void OnResize(EventArgs e) { base.OnResize(e); sc?.Fit(); }
-        protected override void Dispose(bool disposing) { if (disposing) { sc.Dispose(); fBody.Dispose(); fSmall.Dispose(); } base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if (disposing) { sc.Dispose(); fBody.Dispose(); fSmall.Dispose(); fLetter.Dispose(); } base.Dispose(disposing); }
     }
 
     // Spring-sliding Dark / OLED / Light segmented control.

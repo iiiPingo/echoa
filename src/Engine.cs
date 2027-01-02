@@ -532,7 +532,7 @@ namespace Echoa
                 key = "exe:" + exe;
             }
             if (apps.TryGetValue(key, out var info)) return info;
-            info = new AppInfo { Key = key, Exe = exe };
+            info = new AppInfo { Key = key, Exe = exe, ExePath = path };
             // the name a sound session gives itself is often the title of what it plays, so it is not asked
             string fd = null, pr = null;
             if (path != null) try { var v = FileVersionInfo.GetVersionInfo(path); fd = v.FileDescription; pr = v.ProductName; } catch { }
@@ -633,7 +633,7 @@ namespace Echoa
                         try { s.V.GetMasterVolume(out v); s.V.GetMute(out m); s.C.GetState(out st); }
                         catch { continue; }
                         if (st == SessionState.Expired) continue;
-                        if (a == null) a = new AppSnap { Key = s.Info.Key, Exe = s.Info.Exe, Name = s.Info.Name, Icon = s.Info.Icon, System = s.Info.System, Vol = v, Muted = m };
+                        if (a == null) a = new AppSnap { Key = s.Info.Key, Exe = s.Info.Exe, ExePath = s.Info.ExePath, Name = s.Info.Name, Icon = s.Info.Icon, System = s.Info.System, Vol = v, Muted = m };
                         if (s.Pid > 0 && !a.Pids.Contains(s.Pid)) a.Pids.Add(s.Pid);
                         if (st == SessionState.Active && !a.Active) { a.Active = true; a.Vol = v; a.Muted = m; }
                     }
@@ -784,7 +784,7 @@ namespace Echoa
         // ------------------------------------------------------------ live objects
         class AppInfo
         {
-            public string Key, Exe, Name;
+            public string Key, Exe, ExePath, Name;
             public Bitmap Icon;
             public bool System;
         }

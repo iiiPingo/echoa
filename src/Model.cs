@@ -11,6 +11,7 @@ namespace Echoa
     {
         public string Key;      // grouping key: exe path (lowercase), "exe:<name>" or "system"
         public string Exe;      // file name, lowercase ("osu!.exe"), "system" for system sounds
+        public string ExePath;  // full path to the exe, when known (for saving/renewing the cached icon)
         public string Name;
         public Bitmap Icon;     // null = draw a glyph instead
         public float Vol;

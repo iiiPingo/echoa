@@ -37,6 +37,8 @@ namespace Echoa
         void ClearShazams();
         void OpenLink(string url);
         void CopyText(string text);
+        Bitmap AppIconOf(string exe);
+        void LookupAppIcons(IEnumerable<string> exes, System.Threading.CancellationToken ct, Action<string, Bitmap, string> onFound);
         Rectangle MainBounds { get; set; }   // remembered window position/size (empty = centred default)
         void MainMovedTo(int dpi, Rectangle bounds);   // the main window is on a screen with another scale: build it again for that one
     }
@@ -653,6 +655,7 @@ namespace Echoa
         ItemList remembered, hiddenApps, pinnedApps;
         Segmented appsPick;
         SLabel appsHelp;
+        System.Threading.CancellationTokenSource appsLookupCts;
         // shazams
         ShazamList shazamList;
         FlatBtn clearShazams;
@@ -1260,23 +1263,49 @@ namespace Echoa
             var seen = new Dictionary<string, AppSnap>(StringComparer.OrdinalIgnoreCase);
             foreach (var d in app.Snap.Devices) foreach (var a in d.Apps) if (!seen.ContainsKey(a.Exe)) seen[a.Exe] = a;
             string Called(string exe, string kept = null) => seen.TryGetValue(exe, out var a) ? a.Name : app.S.AppNames.TryGetValue(exe, out var n) && n.Length > 0 ? n : string.IsNullOrEmpty(kept) ? AppNames.FromFile(exe) : kept;
+            Bitmap IconFor(string exe, AppSnap a) => app.AppIconOf(exe) ?? a?.Icon;
             remembered.SetItems(app.S.AppVolumes.OrderBy(kv => Called(kv.Key), StringComparer.CurrentCultureIgnoreCase).Select(kv =>
             {
                 string exe = kv.Key;
                 seen.TryGetValue(exe, out var a);
-                return new ItemList.Item { Title = Called(exe), Exe = exe, Icon = a?.Icon, Value = ((int)Math.Round(kv.Value * 100)).ToString(), Action = "Forget", Click = () => { app.ForgetAppVolume(exe); FillApps(); } };
+                return new ItemList.Item { Title = Called(exe), Exe = exe, Icon = IconFor(exe, a), Value = ((int)Math.Round(kv.Value * 100)).ToString(), Action = "Forget", Click = () => { app.ForgetAppVolume(exe); FillApps(); } };
             }).ToList());
             pinnedApps.SetItems(app.S.Pinned.Select(exe =>
             {
                 seen.TryGetValue(exe, out var a);
-                return new ItemList.Item { Title = Called(exe), Exe = exe, Icon = a?.Icon, Action = "Unpin", Click = () => { app.SetPinned(exe, false); FillApps(); } };
+                return new ItemList.Item { Title = Called(exe), Exe = exe, Icon = IconFor(exe, a), Action = "Unpin", Click = () => { app.SetPinned(exe, false); FillApps(); } };
             }).ToList());
             hiddenApps.SetItems(app.S.HiddenApps.OrderBy(kv => kv.Value, StringComparer.CurrentCultureIgnoreCase).Select(kv =>
             {
                 string exe = kv.Key;
                 seen.TryGetValue(exe, out var a);
-                return new ItemList.Item { Title = exe == "system" ? "System sounds" : Called(exe, kv.Value), Exe = exe == "system" ? null : exe, Icon = a?.Icon, Action = "Show", Click = () => { app.UnhideApp(exe); FillApps(); } };
+                return new ItemList.Item { Title = exe == "system" ? "System sounds" : Called(exe, kv.Value), Exe = exe == "system" ? null : exe, Icon = exe == "system" ? a?.Icon : IconFor(exe, a), Action = "Show", Click = () => { app.UnhideApp(exe); FillApps(); } };
             }).ToList());
+            if (page >= 0 && pages[page] == "Apps") StartAppsLookup();
+        }
+
+        void StartAppsLookup()
+        {
+            if (IsDisposed) return;
+            if (appsLookupCts == null) appsLookupCts = new System.Threading.CancellationTokenSource();
+            var all = app.S.AppVolumes.Keys.Concat(app.S.HiddenApps.Keys).Concat(app.S.Pinned);
+            app.LookupAppIcons(all, appsLookupCts.Token, (exe, bmp, name) =>
+            {
+                if (IsDisposed) return;
+                ApplyAppUpdate(exe, bmp, name);
+            });
+        }
+
+        public void AppIconUpdated(string exe, Bitmap bmp)
+        {
+            if (!IsDisposed) ApplyAppUpdate(exe, bmp, null);
+        }
+
+        void ApplyAppUpdate(string exe, Bitmap bmp, string name)
+        {
+            remembered?.UpdateApp(exe, bmp, name);
+            pinnedApps?.UpdateApp(exe, bmp, name);
+            hiddenApps?.UpdateApp(exe, bmp, name);
         }
 
         SLabel songCount;
@@ -1574,6 +1603,7 @@ namespace Echoa
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             base.OnFormClosed(e);
+            try { appsLookupCts?.Cancel(); appsLookupCts?.Dispose(); appsLookupCts = null; } catch { }
             ListenToSides(false);
             host?.Leave();
             try
@@ -1710,7 +1740,7 @@ namespace Echoa
             int prev = page;
             if (!going) Remember();
             Went(i);
-            if (pages[i] == "Apps") FillApps();
+            if (pages[i] == "Apps") { FillApps(); StartAppsLookup(); }
             if (pages[i] == "Shazams") FillShazams();
             if (pages[i] == "Settings") foreach (var t in settingToggles) t.Item1.On = t.Item2();
 

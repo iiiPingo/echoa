@@ -81,6 +81,7 @@ namespace Echoa
         public Icon AppIcon { get; }
 
         readonly SynchronizationContext ui;
+        readonly AppIcons appIcons;
         readonly Engine engine;
         readonly TrayIcon tray;
         readonly EchoaPanel panel;
@@ -98,6 +99,7 @@ namespace Echoa
         public App()
         {
             ui = SynchronizationContext.Current;
+            appIcons = new AppIcons(ui);
             S = Settings.Load();
             if (S.FirstRun) Settings.StartWithWindows = true;
             Theme.SetMode(Theme.ParseMode(S.Theme));
@@ -265,10 +267,13 @@ namespace Echoa
                 string label = Label(d);
                 if (p.Label != label) { p.Label = label; dirty = true; }
             }
-            // the names of the apps on the Apps page, kept for when they aren't running
+            // the names and icons of the apps on the Apps page, kept for when they aren't running
             foreach (var a in s.Devices.SelectMany(d => d.Apps))
-                if (!a.System && (S.AppVolumes.ContainsKey(a.Exe) || S.HiddenApps.ContainsKey(a.Exe) || S.Pinned.Contains(a.Exe, StringComparer.OrdinalIgnoreCase))
-                    && !(S.AppNames.TryGetValue(a.Exe, out var was) && was == a.Name)) { S.AppNames[a.Exe] = a.Name; dirty = true; }
+                if (!a.System && OnAppsPage(a.Exe))
+                {
+                    if (!(S.AppNames.TryGetValue(a.Exe, out var was) && was == a.Name)) { S.AppNames[a.Exe] = a.Name; dirty = true; }
+                    SaveLiveAppIcon(a);
+                }
             if (dirty && !firstSnapshot) SaveSoon();
             else if (dirty) S.Save();
             firstSnapshot = false;
@@ -386,6 +391,7 @@ namespace Echoa
             {
                 S.AppVolumes[a.Exe] = v;
                 engine.AppMemory[a.Exe] = v;
+                SaveLiveAppIcon(a);
                 SaveSoon();
                 if (main != null && final) main.ModelChanged();
             }
@@ -422,16 +428,55 @@ namespace Echoa
             panel.ModelChanged();
         }
 
+        bool OnAppsPage(string exe) =>
+            !string.IsNullOrEmpty(exe) && (S.AppVolumes.ContainsKey(exe) || S.HiddenApps.ContainsKey(exe) || S.Pinned.Contains(exe, StringComparer.OrdinalIgnoreCase));
+
+        void SaveLiveAppIcon(AppSnap a)
+        {
+            if (a == null || a.System || string.IsNullOrEmpty(a.ExePath)) return;
+            appIcons.EnsureSaved(a.Exe, a.ExePath, (exe, bmp) => main?.AppIconUpdated(exe, bmp));
+        }
+
+        void PruneAppIcon(string exe)
+        {
+            if (!OnAppsPage(exe)) appIcons.Delete(exe);
+        }
+
+        public Bitmap AppIconOf(string exe) => appIcons.Get(exe);
+
+        public void LookupAppIcons(IEnumerable<string> exes, CancellationToken ct, Action<string, Bitmap, string> onFound)
+        {
+            bool NeedsName(string exe) =>
+                !S.AppNames.TryGetValue(exe, out var n) || string.IsNullOrWhiteSpace(n)
+                || string.Equals(n, AppNames.FromFile(exe), StringComparison.OrdinalIgnoreCase);
+
+            appIcons.LookupMissing(exes, NeedsName, ct, (exe, bmp, name) =>
+            {
+                string appliedName = null;
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    bool dirty = false;
+                    if (NeedsName(exe)) { S.AppNames[exe] = name; appliedName = name; dirty = true; }
+                    if (S.HiddenApps.TryGetValue(exe, out var h) && (string.IsNullOrWhiteSpace(h) || string.Equals(h, AppNames.FromFile(exe), StringComparison.OrdinalIgnoreCase)))
+                    { S.HiddenApps[exe] = name; appliedName = name; dirty = true; }
+                    if (dirty) SaveSoon();
+                }
+                onFound?.Invoke(exe, bmp, appliedName);
+            });
+        }
+
         public void ForgetAppVolume(string exe)
         {
             S.AppVolumes.Remove(exe);
             engine.AppMemory.TryRemove(exe, out _);
+            PruneAppIcon(exe);
             SaveSoon();
         }
 
         public void UnhideApp(string exe)
         {
             S.HiddenApps.Remove(exe);
+            PruneAppIcon(exe);
             SaveSoon();
             panel.ModelChanged();
         }
@@ -923,7 +968,12 @@ namespace Echoa
         public void SetPinned(string exe, bool on)
         {
             S.Pinned.RemoveAll(p => string.Equals(p, exe, StringComparison.OrdinalIgnoreCase));
-            if (on) S.Pinned.Add(exe);
+            if (on)
+            {
+                S.Pinned.Add(exe);
+                SaveLiveAppIcon(Snap.Devices.SelectMany(d => d.Apps).FirstOrDefault(a => string.Equals(a.Exe, exe, StringComparison.OrdinalIgnoreCase)));
+            }
+            else PruneAppIcon(exe);
             SaveSoon();
             panel.ModelChanged();
             main?.ModelChanged();
@@ -961,7 +1011,7 @@ namespace Echoa
                 bool pinned = S.Pinned.Exists(p => string.Equals(p, a.Exe, StringComparison.OrdinalIgnoreCase));
                 m.Items.Add(Mi(pinned ? "Unpin" : "Pin to top", () => SetPinned(a.Exe, !pinned)));
             }
-            m.Items.Add(Mi("Hide " + a.Name, () => { S.HiddenApps[a.Exe] = a.Name; SaveSoon(); panel.ModelChanged(); main?.ModelChanged(); }));
+            m.Items.Add(Mi("Hide " + a.Name, () => { S.HiddenApps[a.Exe] = a.Name; SaveLiveAppIcon(a); SaveSoon(); panel.ModelChanged(); main?.ModelChanged(); }));
             ShowMenu(m, screen);
         }
 
@@ -989,6 +1039,7 @@ namespace Echoa
             Safe(media.Dispose);
             Safe(() => battery?.Dispose());
             Safe(engine.Dispose);
+            Safe(appIcons.Dispose);
             Safe(tray.Dispose);
             ExitThread();
         }

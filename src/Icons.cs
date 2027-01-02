@@ -50,13 +50,13 @@ namespace Echoa
         public static void Listen(Graphics g, RectangleF r, Color c) => Shazam(g, r, c, .082f, 1.2f);
 
         // the app's own icon at the exact size the flyout draws it (crisper than scaling a 32 px icon)
-        public static Bitmap FromExe(string path, int px)
+        public static Bitmap FromExe(string path, int px, int index = 0)
         {
             try
             {
                 var h = new IntPtr[1];
                 var ids = new int[1];
-                if (Native.PrivateExtractIcons(path, 0, px, px, h, ids, 1, 0) > 0 && h[0] != IntPtr.Zero)
+                if (Native.PrivateExtractIcons(path, index, px, px, h, ids, 1, 0) > 0 && h[0] != IntPtr.Zero)
                 {
                     try { using (var ico = Icon.FromHandle(h[0])) return ico.ToBitmap(); }
                     finally { Native.DestroyIcon(h[0]); }

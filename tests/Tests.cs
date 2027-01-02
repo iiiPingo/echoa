@@ -54,6 +54,8 @@ namespace Echoa
         public void ForgetAppVolume(string exe) { }
         public void ForgetDevice(string id) { S.Devices.Remove(id); }
         public void UnhideApp(string exe) { }
+        public Bitmap AppIconOf(string exe) => null;
+        public void LookupAppIcons(IEnumerable<string> exes, System.Threading.CancellationToken ct, Action<string, Bitmap, string> onFound) { }
         public void SettingsChanged() { }
         public void GlassChanged() { GlassTold++; S.ToGlass(); }
         public int GlassTold;

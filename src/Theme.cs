@@ -557,7 +557,7 @@ namespace Echoa
                                 if (sweep >= 359.5f) g.DrawEllipse(p, rr);
                                 else g.DrawArc(p, rr, -90, sweep);
                             }
-                        if (sz > 16) Theme.Disc(g, new PointF(c, c), big * 0.1f, Color.White);
+                        if (sz >= 20) Theme.Disc(g, new PointF(c, c), big * 0.1f, Color.White);
                     }
                 }
                 using (var g = Graphics.FromImage(bmp))
@@ -566,6 +566,12 @@ namespace Echoa
                     g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     g.Clear(Color.Transparent);
                     g.DrawImage(hi, new Rectangle(0, 0, sz, sz));
+                    if (!muted && sz < 20)
+                    {
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        int d = 3, x = (sz - d) / 2;
+                        g.FillEllipse(Surface.Brush(Color.White), x, x, d, d);
+                    }
                 }
                 IntPtr h = bmp.GetHicon();
                 using (var tmp = Icon.FromHandle(h))
